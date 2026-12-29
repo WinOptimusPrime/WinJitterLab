@@ -604,8 +604,9 @@ function Invoke-OneClickOptimizeAction(
     $vlanProp = $existing | Where-Object { $_.RegistryKeyword -eq 'VlanID' -or $_.DisplayName -match '^VLAN ID$' } | Select-Object -First 1
     $hasVlan  = ($vlanProp -and ($vlanProp.DisplayValue -match '^[1-9]\d*$'))
 
-    $isAbove1G = ($nic.LinkSpeed -match '2\.5\s*Gbps|5\s*Gbps|10\s*Gbps')
-    $want1G = ($DetectedOverProvisioned1GBng -or ($opt.LockLink1Gbps -and $isAbove1G))
+    $nicSpeedBps = if ($null -ne $nic.Speed) { [int64]$nic.Speed } else { 0 }
+    $isAbove1G   = ($nicSpeedBps -gt 1000000000) -or ($nic.LinkSpeed -match '(2[.,]5|5|10|25|40|100)\s*Gbps')
+    $want1G      = ($isAbove1G -and ($DetectedOverProvisioned1GBng -or $opt.LockLink1Gbps))
     if ($opt.NicBuffers -or $opt.NicOffloads -or $want1G) {
         Write-AppLog "Tuning Ethernet adapter '$($nic.Name)' ($($nic.InterfaceDescription))..." $LogQueue
         foreach ($prop in $existing) {
@@ -638,7 +639,7 @@ function Invoke-OneClickOptimizeAction(
                 continue
             }
             if ($want1G -and ($kw -eq '*SpeedDuplex' -or $dn -match 'Speed\s*&\s*Duplex')) {
-                $want = Resolve-NicEnumValue -Prop $prop -DisplayPattern '1\.0\s*Gbps\s*Full|1000\s*Mbps\s*Full'
+                $want = Resolve-NicEnumValue -Prop $prop -DisplayPattern '(1[.,]0\s*Gbps|1000\s*Mbps).*(Full|Comple|Voll|Int)'
                 if ($want -and $curReg -ne $want) { Set-NetAdapterAdvancedProperty -Name $nic.Name -RegistryKeyword $kw -RegistryValue $want -NoRestart -ErrorAction SilentlyContinue; $changedCount++ }
                 continue
             }
