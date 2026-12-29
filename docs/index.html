@@ -1,0 +1,830 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WinJitterLab — CS2 &amp; FACEIT Bufferbloat Telemetry, Ping Plots &amp; Network-Only Optimizer</title>
+  <meta name="description" content="Open-source, single-file Windows 10/11 60Hz live ping &amp; jitter telemetry dashboard, auto-zoom FACEIT/Valve CS2 route map, 9-point network auditor, and strictly network-only optimizer." />
+  <style>
+    :root {
+      --bg: #09090B;
+      --surface: #111114;
+      --surface-2: #18181B;
+      --surface-hover: #1E1E24;
+      --border: rgba(255, 255, 255, 0.08);
+      --border-strong: rgba(255, 255, 255, 0.15);
+      --text: #F4F4F5;
+      --text-2: #A1A1AA;
+      --text-3: #71717A;
+      --accent: #6366F1;
+      --accent-soft: #818CF8;
+      --cyan: #38BDF8;
+      --emerald: #10B981;
+      --emerald-soft: #34D399;
+      --orange: #FB923C;
+      --amber: #FBBF24;
+      --rose: #F43F5E;
+      --mono: ui-monospace, 'Cascadia Code', 'JetBrains Mono', SFMono-Regular, Menlo, Consolas, monospace;
+      --sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html { scroll-behavior: smooth; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+      overflow-x: hidden;
+    }
+
+    .ambient {
+      position: fixed; inset: 0; pointer-events: none; z-index: 0;
+      background:
+        radial-gradient(ellipse 65% 42% at 50% -10%, rgba(56, 189, 248, 0.15), transparent 65%),
+        radial-gradient(ellipse 42% 32% at 80% 10%, rgba(99, 102, 241, 0.13), transparent 60%);
+    }
+    .grid-bg {
+      position: fixed; inset: 0; pointer-events: none; z-index: 0;
+      background-image: linear-gradient(rgba(255,255,255,0.022) 1px, transparent 1px),
+                        linear-gradient(90deg, rgba(255,255,255,0.022) 1px, transparent 1px);
+      background-size: 64px 64px;
+      mask-image: radial-gradient(ellipse 80% 60% at 50% 0%, #000 30%, transparent 100%);
+    }
+
+    a { color: var(--cyan); text-decoration: none; }
+    a:hover { color: #BAE6FD; }
+    .wrap { position: relative; z-index: 1; max-width: 1120px; margin: 0 auto; padding: 0 24px; }
+
+    /* Nav */
+    nav {
+      position: sticky; top: 0; z-index: 40;
+      background: rgba(9, 9, 11, 0.8);
+      backdrop-filter: blur(14px);
+      border-bottom: 1px solid var(--border);
+    }
+    .nav-inner { height: 60px; display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+    .logo { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 1.05rem; letter-spacing: -0.02em; color: var(--text); }
+    .logo-mark {
+      width: 26px; height: 26px; border-radius: 7px;
+      background: linear-gradient(135deg, #38BDF8, #6366F1);
+      display: grid; place-items: center; font-family: var(--mono); font-size: 0.7rem;
+      font-weight: 900; color: #09090B;
+    }
+    .ver-pill {
+      font-family: var(--mono); font-size: 0.7rem; font-weight: 600;
+      color: var(--accent-soft); background: rgba(99, 102, 241, 0.12);
+      border: 1px solid rgba(99, 102, 241, 0.28); padding: 2px 8px; border-radius: 999px;
+    }
+    .nav-links { display: flex; align-items: center; gap: 22px; font-size: 0.88rem; }
+    .nav-links a { color: var(--text-2); font-weight: 500; transition: color 0.15s; }
+    .nav-links a:hover { color: var(--text); }
+    .gh-btn {
+      display: inline-flex; align-items: center; gap: 7px;
+      background: var(--surface-2); border: 1px solid var(--border-strong);
+      color: var(--text) !important; padding: 6px 12px; border-radius: 8px;
+      font-size: 0.82rem; font-weight: 600; transition: background 0.15s, border-color 0.15s;
+    }
+    .gh-btn:hover { background: var(--surface-hover); border-color: rgba(255,255,255,0.28); }
+    .star-count { font-family: var(--mono); font-size: 0.76rem; color: var(--text-2); padding-left: 7px; border-left: 1px solid var(--border); }
+
+    /* Hero */
+    .hero { padding: 72px 0 38px; text-align: center; }
+    .eyebrow {
+      display: inline-flex; align-items: center; gap: 8px;
+      font-family: var(--mono); font-size: 0.76rem; font-weight: 600; color: var(--text-2);
+      background: var(--surface); border: 1px solid var(--border);
+      padding: 5px 13px; border-radius: 999px; margin-bottom: 22px;
+    }
+    .eyebrow-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--cyan); box-shadow: 0 0 10px var(--cyan); }
+    h1 {
+      font-size: clamp(2.15rem, 4.8vw, 3.65rem); font-weight: 800; line-height: 1.09;
+      letter-spacing: -0.04em; max-width: 860px; margin: 0 auto 18px;
+      background: linear-gradient(180deg, #FFFFFF 35%, #A1A1AA 100%);
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+    }
+    .hero-sub { font-size: 1.06rem; color: var(--text-2); max-width: 680px; margin: 0 auto 34px; letter-spacing: -0.01em; }
+
+    /* Terminal IRM Box */
+    .cmd-shell {
+      max-width: 830px; margin: 0 auto;
+      background: var(--surface); border: 1px solid var(--border-strong);
+      border-radius: 14px; overflow: hidden; text-align: left;
+      box-shadow: 0 24px 64px rgba(0,0,0,0.55), 0 0 0 1px rgba(56,189,248,0.14);
+    }
+    .cmd-bar {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 10px 16px; background: rgba(255,255,255,0.02);
+      border-bottom: 1px solid var(--border); font-size: 0.76rem; color: var(--text-3); font-family: var(--mono);
+    }
+    .dots { display: flex; gap: 6px; align-items: center; }
+    .dot { width: 10px; height: 10px; border-radius: 50%; background: #27272A; }
+    .cmd-body { display: flex; align-items: center; gap: 12px; padding: 14px 16px; background: #0A0A0D; }
+    .cmd-prompt { font-family: var(--mono); color: var(--cyan); font-weight: 700; user-select: none; }
+    .cmd-text { font-family: var(--mono); font-size: 0.88rem; color: var(--text); overflow-x: auto; white-space: nowrap; flex: 1; scrollbar-width: none; }
+    .cmd-text::-webkit-scrollbar { display: none; }
+    .copy-btn {
+      background: var(--accent); color: #FFF; border: 1px solid var(--accent-soft);
+      border-radius: 8px; padding: 9px 16px; font-size: 0.84rem; font-weight: 600;
+      cursor: pointer; white-space: nowrap; transition: background 0.15s, transform 0.1s;
+    }
+    .copy-btn:hover { background: #4F46E5; }
+    .copy-btn:active { transform: scale(0.97); }
+    .copy-btn.copied { background: #059669; border-color: var(--emerald-soft); }
+    .cmd-foot {
+      display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px;
+      padding: 10px 16px; border-top: 1px solid var(--border); font-size: 0.8rem; color: var(--text-3);
+    }
+    .cmd-foot kbd {
+      font-family: var(--mono); font-size: 0.74rem; color: var(--text);
+      background: var(--surface-2); border: 1px solid var(--border-strong); border-radius: 5px; padding: 1px 6px;
+    }
+
+    /* Trust Metrics */
+    .metrics { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; max-width: 830px; margin: 22px auto 0; }
+    .metric { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; text-align: center; }
+    .metric strong { display: block; font-size: 1.05rem; font-weight: 700; color: var(--text); font-family: var(--mono); }
+    .metric span { font-size: 0.76rem; color: var(--text-3); }
+
+    /* Live Interactive Dashboard Preview */
+    .preview-wrap { margin: 50px auto 16px; position: relative; }
+    .preview-glow {
+      position: absolute; inset: -16px 6% auto 6%; height: 150px;
+      background: radial-gradient(ellipse at center, rgba(56,189,248,0.20), transparent 72%);
+      filter: blur(36px); pointer-events: none; z-index: 0;
+    }
+    .app-frame {
+      position: relative; z-index: 1; background: #09090B;
+      border: 1px solid var(--border-strong); border-radius: 16px;
+      overflow: hidden; box-shadow: 0 32px 80px rgba(0,0,0,0.65); text-align: left;
+    }
+    .app-titlebar {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 10px 16px; background: #111114; border-bottom: 1px solid var(--border);
+      font-size: 0.76rem; color: var(--text-2); font-family: var(--mono);
+    }
+    .app-body { padding: 16px; display: grid; gap: 11px; }
+    .mock-head {
+      display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;
+      background: #111114; border: 1px solid var(--border); border-radius: 10px; padding: 12px 15px;
+    }
+    .badges-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .badge-box {
+      background: #0A0A0D; border: 1px solid var(--border-strong); border-radius: 8px;
+      padding: 5px 11px; text-align: center;
+    }
+    .badge-box small { display: block; font-size: 0.58rem; color: var(--text-3); font-weight: 700; letter-spacing: 0.06em; }
+    .badge-box b { font-size: 0.92rem; font-family: var(--mono); color: var(--emerald-soft); }
+    .badge-box.grade { border: 1.5px solid var(--emerald); padding: 4px 14px; }
+    .badge-box.grade b { font-size: 1.35rem; }
+
+    .mock-cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+    .mock-card { background: #111114; border: 1px solid var(--border); border-radius: 10px; padding: 11px 13px; }
+    .mock-card small { display: block; font-size: 0.63rem; font-weight: 700; color: var(--text-3); letter-spacing: 0.05em; }
+    .mock-card .big { font-size: 1.45rem; font-weight: 800; font-family: var(--mono); margin: 2px 0; }
+    .mock-card span { display: block; font-size: 0.72rem; color: var(--text-2); font-family: var(--mono); }
+
+    .mock-main { display: grid; grid-template-columns: 1.55fr 1fr; gap: 10px; }
+    .mock-panel { background: #111114; border: 1px solid var(--border); border-radius: 10px; padding: 12px; }
+    .panel-hdr { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; font-size: 0.68rem; font-weight: 700; color: var(--text-3); font-family: var(--mono); }
+    .wave-well { background: #0A0A0D; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; height: 158px; position: relative; }
+    #liveWaveCanvas { width: 100%; height: 100%; display: block; }
+
+    .map-well { background: #0A0A0D; border: 1px solid var(--border); border-radius: 8px; padding: 8px; height: 158px; position: relative; overflow: hidden; }
+    .srv-mini { margin-top: 8px; display: grid; gap: 4px; font-family: var(--mono); font-size: 0.74rem; }
+    .srv-row { display: flex; justify-content: space-between; padding: 5px 8px; border-radius: 6px; background: #0A0A0D; border: 1px solid var(--border); }
+    .srv-row.active { background: #1E1B4B; border-color: var(--accent); color: #FFF; }
+
+    /* Sections & Real-World Ping Plots */
+    section { padding: 62px 0; }
+    .sec-eyebrow { font-family: var(--mono); font-size: 0.74rem; font-weight: 700; color: var(--cyan); letter-spacing: 0.08em; text-transform: uppercase; margin-bottom: 8px; }
+    h2 { font-size: clamp(1.55rem, 3vw, 2.2rem); font-weight: 800; letter-spacing: -0.03em; margin-bottom: 10px; }
+    .sec-desc { color: var(--text-2); max-width: 680px; margin-bottom: 30px; font-size: 0.97rem; }
+
+    .plots-grid { display: grid; grid-template-columns: repeat(12, 1fr); gap: 16px; }
+    .plot-card {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
+      padding: 22px; display: flex; flex-direction: column; gap: 14px;
+    }
+    .plot-card h3 { font-size: 1.05rem; font-weight: 700; }
+    .plot-sub { font-size: 0.84rem; color: var(--text-2); margin-top: -8px; }
+    .span-7 { grid-column: span 7; }
+    .span-5 { grid-column: span 5; }
+    .span-6 { grid-column: span 6; }
+    .span-12 { grid-column: span 12; }
+
+    /* Visual Before/After Bar Plot */
+    .bar-group { display: grid; gap: 14px; }
+    .bar-item-head { display: flex; justify-content: space-between; font-size: 0.82rem; margin-bottom: 5px; }
+    .bar-item-head strong { color: var(--text); }
+    .bar-item-head span { font-family: var(--mono); color: var(--emerald-soft); font-weight: 700; }
+    .bar-track { height: 10px; background: #0A0A0D; border: 1px solid var(--border); border-radius: 999px; overflow: hidden; margin-bottom: 4px; }
+    .bar-fill { height: 100%; border-radius: 999px; }
+    .bar-before { background: linear-gradient(90deg, #F43F5E, #FB923C); opacity: 0.85; }
+    .bar-after  { background: linear-gradient(90deg, #059669, #34D399); }
+    .bar-legend { display: flex; gap: 16px; font-size: 0.76rem; color: var(--text-2); font-family: var(--mono); }
+    .sw { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: middle; }
+
+    /* Whisker Plot Card */
+    .whisker-box { background: #0A0A0D; border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+    .w-row { display: grid; grid-template-columns: 88px 1fr 122px; align-items: center; gap: 12px; margin: 9px 0; font-family: var(--mono); font-size: 0.76rem; }
+    .w-track { position: relative; height: 18px; }
+    .w-line { position: absolute; top: 8px; left: 0; right: 0; height: 2px; background: #27272A; }
+    .w-span { position: absolute; top: 8px; height: 2px; }
+    .w-iqr  { position: absolute; top: 4px; height: 10px; border-radius: 3px; }
+    .w-med  { position: absolute; top: 2px; width: 2.5px; height: 14px; background: #FFF; border-radius: 2px; }
+
+    /* Bento Grid */
+    .bento { display: grid; grid-template-columns: repeat(12, 1fr); gap: 14px; }
+    .b-card {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
+      padding: 22px; transition: border-color 0.2s, background 0.2s;
+    }
+    .b-card:hover { border-color: var(--border-strong); background: #141418; }
+    .b-tag { font-family: var(--mono); font-size: 0.7rem; font-weight: 700; color: var(--text-3); letter-spacing: 0.06em; text-transform: uppercase; margin-bottom: 10px; display: flex; align-items: center; gap: 8px; }
+    .b-tag i { width: 6px; height: 6px; border-radius: 50%; background: var(--cyan); display: inline-block; }
+    .b-tag.green i { background: var(--emerald-soft); }
+    .b-tag.orange i { background: var(--orange); }
+    .b-card h3 { font-size: 1.06rem; font-weight: 700; margin-bottom: 8px; }
+    .b-card p { color: var(--text-2); font-size: 0.9rem; margin-bottom: 10px; }
+    .b-card ul { list-style: none; display: grid; gap: 6px; }
+    .b-card li { color: var(--text-2); font-size: 0.87rem; padding-left: 16px; position: relative; }
+    .b-card li::before { content: ">"; position: absolute; left: 0; color: var(--cyan); font-weight: 700; font-family: var(--mono); }
+    code { font-family: var(--mono); font-size: 0.82em; color: #E4E4E7; background: rgba(255,255,255,0.06); padding: 1px 5px; border-radius: 4px; }
+
+    /* Table */
+    .table-box { border: 1px solid var(--border); border-radius: 12px; overflow: auto; background: #0A0A0D; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.86rem; }
+    th, td { text-align: left; padding: 12px 15px; border-bottom: 1px solid var(--border); }
+    th { background: #111114; color: var(--text-3); font-family: var(--mono); font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.06em; }
+    tr:last-child td { border-bottom: none; }
+    .tier-hi  { color: var(--emerald-soft); font-family: var(--mono); font-weight: 700; }
+    .tier-md  { color: var(--cyan); font-family: var(--mono); font-weight: 700; }
+    .tier-lo  { color: var(--amber); font-family: var(--mono); font-weight: 700; }
+
+    /* FAQ */
+    .faq-grid { display: grid; gap: 10px; max-width: 880px; }
+    details { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 16px 20px; }
+    details[open] { border-color: var(--border-strong); }
+    summary { cursor: pointer; font-weight: 600; font-size: 0.96rem; list-style: none; display: flex; justify-content: space-between; align-items: center; }
+    summary::-webkit-details-marker { display: none; }
+    summary::after { content: "+"; font-family: var(--mono); color: var(--text-3); font-size: 1.1rem; }
+    details[open] summary::after { content: "-"; color: var(--cyan); }
+    details p { margin-top: 10px; color: var(--text-2); font-size: 0.9rem; }
+
+    footer { border-top: 1px solid var(--border); padding: 34px 0 46px; color: var(--text-3); font-size: 0.84rem; }
+    .foot-inner { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 16px; }
+    .foot-links { display: flex; flex-wrap: wrap; gap: 20px; }
+    .foot-links a { color: var(--text-2); }
+    .foot-links a:hover { color: var(--text); }
+
+    @media (max-width: 880px) {
+      .metrics, .mock-cards { grid-template-columns: repeat(2, 1fr); }
+      .mock-main, .plots-grid { grid-template-columns: 1fr; }
+      .span-7, .span-5, .span-6, .span-12 { grid-column: span 12; }
+      .nav-links .hide-sm { display: none; }
+      .w-row { grid-template-columns: 74px 1fr 98px; font-size: 0.7rem; }
+    }
+  </style>
+</head>
+<body>
+  <div class="ambient"></div>
+  <div class="grid-bg"></div>
+
+  <nav>
+    <div class="wrap nav-inner">
+      <div class="logo">
+        <div class="logo-mark">JL</div>
+        WinJitterLab
+        <span class="ver-pill">v4.2</span>
+      </div>
+      <div class="nav-links">
+        <a href="#plots" class="hide-sm">Ping Plots</a>
+        <a href="#features" class="hide-sm">Network Tuning</a>
+        <a href="#impact" class="hide-sm">Honest Impact</a>
+        <a href="#faq" class="hide-sm">FAQ</a>
+        <a href="https://winoptimusprime.github.io/WinCS2Lab/" target="_blank" rel="noopener" class="hide-sm">WinCS2Lab (Full PC)</a>
+        <a href="https://github.com/WinOptimusPrime/WinJitterLab" target="_blank" rel="noopener" class="gh-btn">
+          GitHub
+          <span class="star-count" id="ghStars">MIT</span>
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="wrap">
+    <!-- Hero -->
+    <header class="hero">
+      <div class="eyebrow">
+        <span class="eyebrow-dot"></span>
+        STRICTLY NETWORK-ONLY &bull; CS2 &amp; FACEIT &bull; ANTI-CHEAT SAFE
+      </div>
+      <h1>Measure real ping &amp; bufferbloat. Fine-tune your Windows network cleanly.</h1>
+      <p class="hero-sub">
+        Single-file 60Hz interpolated latency telemetry dashboard, auto-zoom FACEIT &amp; Valve CS2 regional route map,
+        9-point live network auditor, and strictly network-only optimizer with exact pre-change <strong>Restore</strong>.
+      </p>
+
+      <div class="cmd-shell">
+        <div class="cmd-bar">
+          <div class="dots"><span class="dot"></span><span class="dot"></span><span class="dot"></span></div>
+          <span>PowerShell 5.1+ &middot; Standard or Admin (Auto-Elevates on Optimize)</span>
+        </div>
+        <div class="cmd-body">
+          <span class="cmd-prompt">&gt;</span>
+          <code class="cmd-text" id="irmCmd">irm https://raw.githubusercontent.com/WinOptimusPrime/WinJitterLab/main/WinJitterLab.ps1 | iex</code>
+          <button class="copy-btn" id="copyBtn" onclick="copyCmd()">Copy</button>
+        </div>
+        <div class="cmd-foot">
+          <span>Press <kbd>Win</kbd> + <kbd>X</kbd> &rarr; <strong>Terminal</strong> &rarr; Paste &amp; Enter</span>
+          <span>Zero install &middot; Zero drivers &middot; Strictly network-only</span>
+        </div>
+      </div>
+
+      <div class="metrics">
+        <div class="metric"><strong>60 FPS</strong><span>Interpolated Live Graph</span></div>
+        <div class="metric"><strong>22 Relays</strong><span>FACEIT &amp; Valve CS2 Map</span></div>
+        <div class="metric"><strong>9-Point</strong><span>Live Network Auditor</span></div>
+        <div class="metric"><strong>100%</strong><span>Exact JSON Restore</span></div>
+      </div>
+
+      <!-- Interactive Simulated Desktop Dashboard Preview with Live 60Hz Ping Plot -->
+      <div class="preview-wrap">
+        <div class="preview-glow"></div>
+        <div class="app-frame">
+          <div class="app-titlebar">
+            <div class="dots"><span class="dot"></span><span class="dot"></span><span class="dot"></span></div>
+            <span>WinJitterLab v4.2 — CS2 &amp; FACEIT Bufferbloat Telemetry, Regional Map &amp; Network-Only Optimizer</span>
+            <span style="color:#34D399;">ADMIN MODE</span>
+          </div>
+          <div class="app-body">
+            <div class="mock-head">
+              <div>
+                <div style="font-weight:800;font-size:1rem;">WinJitterLab <span style="color:#818CF8;font-size:0.78rem;">v4.2</span></div>
+                <div style="font-size:0.73rem;color:#71717A;font-family:var(--mono);margin-top:2px;">Target: Valve CS2 Amsterdam (155.133.248.34) &middot; 5Hz Rate-Limit-Safe ICMP &middot; FACEIT / VAC / Vanguard Safe</div>
+              </div>
+              <div class="badges-row">
+                <div class="badge-box"><small>CS2 GAMING</small><b>Great</b></div>
+                <div class="badge-box"><small>NET AUDIT</small><b>100%</b></div>
+                <div class="badge-box grade"><small>BLOAT GRADE</small><b>A</b></div>
+              </div>
+            </div>
+
+            <div class="mock-cards">
+              <div class="mock-card">
+                <small>LIVE PING &amp; JITTER</small>
+                <div class="big" style="color:#34D399;" id="demoPing">5.3 ms</div>
+                <span style="color:#FB923C;" id="demoJit">Jitter: 0.51 ms | RFC: 0.44 ms</span>
+              </div>
+              <div class="mock-card">
+                <small>PACKET LOSS &amp; STATUS</small>
+                <div class="big" style="color:#34D399;">0.0%</div>
+                <span style="color:#38BDF8;">(0/92 total) &middot; 3-Phase Complete</span>
+              </div>
+              <div class="mock-card">
+                <small>DOWNLOAD SPEED</small>
+                <div class="big" style="color:#38BDF8;">907.7 Mbps</div>
+                <span>DL Active: +0.3ms (P95 +3.5ms)</span>
+              </div>
+              <div class="mock-card">
+                <small>UPLOAD SPEED</small>
+                <div class="big" style="color:#818CF8;">780.8 Mbps</div>
+                <span>UL Active: +8.8ms (P95 +15.7ms)</span>
+              </div>
+            </div>
+
+            <div class="mock-main">
+              <div class="mock-panel">
+                <div class="panel-hdr">
+                  <span>60Hz INTERPOLATED PING &amp; JITTER WAVEFORM (LIVE PREVIEW)</span>
+                  <span><span style="color:#38BDF8;">- Ping</span> &nbsp; <span style="color:#FB923C;">- Jitter</span></span>
+                </div>
+                <div class="wave-well">
+                  <canvas id="liveWaveCanvas"></canvas>
+                </div>
+              </div>
+
+              <div class="mock-panel">
+                <div class="panel-hdr">
+                  <span>REGIONAL ROUTE MAP (EUROPE AUTO-ZOOM)</span>
+                  <span style="color:#38BDF8;">AMS &middot; 5.3ms</span>
+                </div>
+                <div class="map-well">
+                  <svg viewBox="0 0 320 145" width="100%" height="100%" aria-label="Europe CS2 and FACEIT Route Map">
+                    <rect width="320" height="145" fill="#0A0A0D"/>
+                    <!-- Minimal Stylized Europe Vector Silhouette -->
+                    <path d="M55,108 L48,92 L78,76 L104,64 L126,56 L152,58 L178,48 L212,40 L248,28 L278,52 L252,82 L214,96 L176,94 L152,110 L124,104 L98,118 L68,120 Z" fill="#181820" stroke="#3F3F52" stroke-width="1.2"/>
+                    <path d="M74,48 L96,42 L102,60 L78,66 Z" fill="#181820" stroke="#3F3F52" stroke-width="1.1"/>
+                    <path d="M138,16 L176,10 L214,22 L198,42 L160,38 L142,30 Z" fill="#181820" stroke="#3F3F52" stroke-width="1.1"/>
+                    <!-- Geodesic Route Arc -->
+                    <path d="M126,54 Q138,34 152,62" fill="none" stroke="rgba(56,189,248,0.35)" stroke-width="4"/>
+                    <path d="M126,54 Q138,34 152,62" fill="none" stroke="#38BDF8" stroke-width="1.6"/>
+                    <!-- Nodes: Green=YOU, Orange=FACEIT, Cyan=Valve -->
+                    <circle cx="126" cy="54" r="7" fill="none" stroke="#10B981" stroke-width="1.2" opacity="0.6"/>
+                    <circle cx="126" cy="54" r="3.5" fill="#10B981"/>
+                    <circle cx="132" cy="58" r="3.5" fill="#38BDF8" stroke="#FFF" stroke-width="1.2"/>
+                    <circle cx="128" cy="64" r="3" fill="#FF5500"/>
+                    <circle cx="152" cy="68" r="3" fill="#FF5500"/>
+                    <circle cx="96" cy="62" r="3" fill="#38BDF8"/>
+                    <circle cx="112" cy="78" r="3" fill="#38BDF8"/>
+                    <circle cx="188" cy="78" r="3" fill="#38BDF8"/>
+                    <circle cx="212" cy="28" r="3" fill="#FF5500"/>
+                    <circle cx="78" cy="112" r="3" fill="#38BDF8"/>
+                    <g font-family="Consolas, monospace" font-size="8">
+                      <text x="139" y="59" fill="#FFFFFF" font-weight="700">AMS 5ms</text>
+                      <text x="158" y="71" fill="#FB923C">F-FRA 13ms</text>
+                      <text x="64" y="64" fill="#7DD3FC">LHR 9ms</text>
+                      <text x="118" y="83" fill="#7DD3FC">PAR 8ms</text>
+                      <text x="194" y="81" fill="#7DD3FC">VIE 24ms</text>
+                      <text x="218" y="31" fill="#FB923C">HEL 13ms</text>
+                      <text x="84" y="115" fill="#7DD3FC">MAD 27ms</text>
+                      <text x="6" y="139" fill="#71717A">Green=YOU  Orange=FACEIT  Cyan=Valve</text>
+                    </g>
+                  </svg>
+                </div>
+                <div class="srv-mini">
+                  <div class="srv-row active"><span>[V] Valve CS2 Amsterdam</span><span>5.3 ms</span></div>
+                  <div class="srv-row"><span>[F] FACEIT Amsterdam</span><span style="color:#FB923C;">4.5 ms</span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- Real-World Ping & Bufferbloat Plots -->
+    <section id="plots">
+      <div class="sec-eyebrow">MEASURED TELEMETRY &middot; KPN NL 1 GBPS FIBER EXAMPLE (NO SQM ROUTER)</div>
+      <h2>Real Ping, Jitter &amp; Bufferbloat Plots</h2>
+      <p class="sec-desc">Measured on Windows 11 + Realtek 2.5GbE + stock ISP router (zero SQM) before and after WinJitterLab. Every chart reflects real empirical pings — no synthetic numbers.</p>
+
+      <div class="plots-grid">
+        <!-- Plot 1: Before vs After Latency & Jitter Bars -->
+        <div class="plot-card span-7">
+          <h3>Before vs. After Latency &amp; Jitter (Lower is Better)</h3>
+          <p class="plot-sub">Stock Windows 11 + 2.5GbE Auto defaults vs. WinJitterLab optimal network profile</p>
+
+          <div class="bar-legend">
+            <span><i class="sw" style="background:#F43F5E;"></i>Before (Stock Defaults)</span>
+            <span><i class="sw" style="background:#10B981;"></i>After WinJitterLab</span>
+          </div>
+
+          <div class="bar-group">
+            <div>
+              <div class="bar-item-head"><strong>Download Bufferbloat (1 Gbps Load)</strong><span>+30.0 ms &rarr; +0.3 ms (-99%)</span></div>
+              <div class="bar-track"><div class="bar-fill bar-before" style="width:92%;"></div></div>
+              <div class="bar-track"><div class="bar-fill bar-after" style="width:1.8%;"></div></div>
+            </div>
+            <div>
+              <div class="bar-item-head"><strong>Unloaded Jitter (Waveform)</strong><span>3.40 ms &rarr; 0.90 ms (-73%)</span></div>
+              <div class="bar-track"><div class="bar-fill bar-before" style="width:68%;"></div></div>
+              <div class="bar-track"><div class="bar-fill bar-after" style="width:18%;"></div></div>
+            </div>
+            <div>
+              <div class="bar-item-head"><strong>Local LAN Router Jitter (200 pings)</strong><span>1.20 ms &rarr; 0.18 ms (-85%)</span></div>
+              <div class="bar-track"><div class="bar-fill bar-before" style="width:48%;"></div></div>
+              <div class="bar-track"><div class="bar-fill bar-after" style="width:7%;"></div></div>
+            </div>
+            <div>
+              <div class="bar-item-head"><strong>Upload Queue Median (4 Streams)</strong><span>32.9 ms &rarr; 8.8 ms (-73%)</span></div>
+              <div class="bar-track"><div class="bar-fill bar-before" style="width:88%;"></div></div>
+              <div class="bar-track"><div class="bar-fill bar-after" style="width:24%;"></div></div>
+            </div>
+            <div>
+              <div class="bar-item-head"><strong>Upload Max Latency Spike</strong><span>86.1 ms &rarr; 17.8 ms (-79%)</span></div>
+              <div class="bar-track"><div class="bar-fill bar-before" style="width:100%;"></div></div>
+              <div class="bar-track"><div class="bar-fill bar-after" style="width:21%;"></div></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Plot 2: Empirical Realtek TX Ring U-Curve SVG Line Plot -->
+        <div class="plot-card span-5">
+          <h3>Empirical TX Ring Buffer U-Curve</h3>
+          <p class="plot-sub">Router P95 ping under 4-stream upload load (LSOv2 Disabled)</p>
+          <div style="background:#0A0A0D;border:1px solid var(--border);border-radius:10px;padding:12px;">
+            <svg viewBox="0 0 360 215" width="100%" aria-label="TX Ring Buffer U-Curve Latency Chart">
+              <!-- Horizontal Grid -->
+              <g stroke="#222228" stroke-width="1" stroke-dasharray="3 4">
+                <line x1="42" y1="22"  x2="342" y2="22"/>
+                <line x1="42" y1="68"  x2="342" y2="68"/>
+                <line x1="42" y1="114" x2="342" y2="114"/>
+                <line x1="42" y1="160" x2="342" y2="160"/>
+              </g>
+              <g font-family="Consolas, monospace" font-size="10" fill="#71717A">
+                <text x="6" y="25">36ms</text>
+                <text x="6" y="71">27ms</text>
+                <text x="6" y="117">18ms</text>
+                <text x="6" y="163">9ms</text>
+              </g>
+              <!-- Filled area under curve -->
+              <polygon points="75,48 165,86 245,126 320,44 320,175 75,175" fill="rgba(56,189,248,0.09)"/>
+              <!-- U-Curve Line -->
+              <polyline points="75,48 165,86 245,126 320,44" fill="none" stroke="#38BDF8" stroke-width="2.6" stroke-linejoin="round"/>
+              <!-- Data Points -->
+              <circle cx="75"  cy="48"  r="4.5" fill="#F43F5E"/>
+              <circle cx="165" cy="86"  r="4.5" fill="#FBBF24"/>
+              <circle cx="245" cy="126" r="6.5" fill="#10B981" stroke="#FFF" stroke-width="1.8"/>
+              <circle cx="320" cy="44"  r="4.5" fill="#F43F5E"/>
+              <!-- Value Labels -->
+              <g font-family="Consolas, monospace" font-size="10.5" text-anchor="middle">
+                <text x="75"  y="37"  fill="#F43F5E">30.9ms</text>
+                <text x="165" y="75"  fill="#FBBF24">23.4ms</text>
+                <text x="245" y="148" fill="#34D399" font-weight="700">15.7ms (BEST)</text>
+                <text x="320" y="33"  fill="#F43F5E">31.6ms</text>
+              </g>
+              <!-- X Axis Labels -->
+              <g font-family="Consolas, monospace" font-size="10" fill="#A1A1AA" text-anchor="middle">
+                <text x="75"  y="196">TX 64</text>
+                <text x="165" y="196">TX 256</text>
+                <text x="245" y="196" fill="#34D399" font-weight="700">TX 512</text>
+                <text x="320" y="196">TX 1024</text>
+              </g>
+            </svg>
+          </div>
+          <p style="font-size:0.82rem;color:var(--text-2);">Below <code>512</code>, disabling <code>LSOv2</code> starves the hardware ring into Windows' slower NDIS software queue; above <code>512</code>, the NIC ring itself deepens. <code>512 / 512</code> hits the floor.</p>
+        </div>
+
+        <!-- Plot 3: Latency Spread Whisker Plot -->
+        <div class="plot-card span-12">
+          <h3>3-Phase Latency Spread Distribution (Min / IQR / Median / P95)</h3>
+          <p class="plot-sub">Example post-optimization 3-phase run against Valve CS2 Amsterdam (scale: 0–25 ms)</p>
+          <div class="whisker-box">
+            <div class="w-row">
+              <span style="color:#34D399;font-weight:700;">UNLOADED</span>
+              <div class="w-track">
+                <div class="w-line"></div>
+                <div class="w-span" style="left:17%;width:8%;background:#34D399;"></div>
+                <div class="w-iqr"  style="left:19%;width:4.5%;background:#34D399;"></div>
+                <div class="w-med"  style="left:21%;"></div>
+              </div>
+              <span style="color:#D4D4D8;">4.3 / 5.3 / 6.2 ms</span>
+            </div>
+            <div class="w-row">
+              <span style="color:#38BDF8;font-weight:700;">DOWNLOAD</span>
+              <div class="w-track">
+                <div class="w-line"></div>
+                <div class="w-span" style="left:18%;width:18%;background:#38BDF8;"></div>
+                <div class="w-iqr"  style="left:20%;width:8%;background:#38BDF8;"></div>
+                <div class="w-med"  style="left:22.4%;"></div>
+              </div>
+              <span style="color:#D4D4D8;">4.5 / 5.6 / 9.1 ms</span>
+            </div>
+            <div class="w-row">
+              <span style="color:#818CF8;font-weight:700;">UPLOAD</span>
+              <div class="w-track">
+                <div class="w-line"></div>
+                <div class="w-span" style="left:19%;width:44%;background:#818CF8;"></div>
+                <div class="w-iqr"  style="left:27%;width:22%;background:#818CF8;"></div>
+                <div class="w-med"  style="left:35%;"></div>
+              </div>
+              <span style="color:#D4D4D8;">4.8 / 8.8 / 15.7 ms</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Strictly Network-Only Features -->
+    <section id="features">
+      <div class="sec-eyebrow">STRICTLY NETWORK-ONLY ARCHITECTURE</div>
+      <h2>Everything your network stack needs. Zero unrelated OS bloat.</h2>
+      <p class="sec-desc">WinJitterLab never touches CPU power plans, Windows shell, services, or anti-cheat security — only verifiable Ethernet, NDIS, TCP/UDP, DNS &amp; bufferbloat settings, all toggleable in <strong>Customize (7/7)</strong>.</p>
+
+      <div class="bento">
+        <div class="b-card span-6">
+          <div class="b-tag"><i></i>01 &middot; 60 FPS Telemetry &amp; 5Hz Clean ICMP</div>
+          <h3>Silky 60Hz Visuals Without Triggering ICMP Rate-Limits</h3>
+          <ul>
+            <li><strong>Live 60Hz Monitor</strong> renders a 360-frame interpolated oscilloscope; <strong>Full Test</strong> renders smooth Catmull-Rom splines across Unloaded &rarr; Download &rarr; Upload</li>
+            <li>Probes stay at <strong>~5 pings/sec</strong> so Google DNS, Valve SDR &amp; FACEIT servers don't drop replies</li>
+            <li>Separates <strong>idle packet loss</strong> from 100%-upload-flood tail-drops so you see true line quality</li>
+          </ul>
+        </div>
+
+        <div class="b-card span-6">
+          <div class="b-tag orange"><i></i>02 &middot; Auto-Zoom Regional FACEIT &amp; Valve Map</div>
+          <h3>22 Live-Verified Gaming Relays Across Europe, NA &amp; APAC</h3>
+          <ul>
+            <li>Auto-zooms into your continent with non-overlapping city + live ping labels and a 1-click <code>World / Region</code> toggle</li>
+            <li>Instant <code>All / FACEIT / Valve</code> filter pills — defaults to your closest Valve CS2 SDR relay (0.0% ICMP rate-limit loss) while keeping all FACEIT servers selectable</li>
+            <li>Computes real Haversine distance (km) and theoretical glass-fiber speed-of-light RTT floor</li>
+          </ul>
+        </div>
+
+        <div class="b-card span-6">
+          <div class="b-tag green"><i></i>03 &middot; Universal NIC &amp; Safe Win11 BBRv2</div>
+          <h3>Works on Any Wired Ethernet Adapter (Any Name or Vendor)</h3>
+          <ul>
+            <li>Auto-detects Realtek, Intel I219/I225/I226, Killer, Marvell &amp; Broadcom NICs dynamically</li>
+            <li>Sets <code>TX/RX = 512</code>, disables Interrupt Moderation, Flow Control, EEE, Green Ethernet, LSOv2, RSC, ARP/NS, WoL &amp; <code>ms_pacer</code> while keeping HW Checksums ON</li>
+            <li>Enables Safe <code>BBRv2</code> + <code>pacingprofile=always</code> with IPv4/IPv6 <code>loopbacklargemtu=disable</code> first + <strong>6 live loopback tests &amp; auto-rollback</strong></li>
+          </ul>
+        </div>
+
+        <div class="b-card span-6">
+          <div class="b-tag"><i></i>04 &middot; Live 9-Point Auditor &amp; Exact Restore</div>
+          <h3>Full Pre-Change Machine Snapshot &amp; 1-Click Rollback</h3>
+          <ul>
+            <li>Locale-independent <strong>Live 9-Point Network Auditor</strong> scores your network stack (`0-100%`) before and after optimization</li>
+            <li>Scans &amp; preserves every original adapter property, binding, DNS, TCP/UDP &amp; registry value into <code>original_machine_defaults.json</code> before changing anything</li>
+            <li><strong>Restore</strong> puts every single setting right back to your machine's exact original state</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- Honest Impact Table -->
+    <section id="impact">
+      <div class="sec-eyebrow">HONEST ENGINEERING &middot; NO SNAKE OIL</div>
+      <h2>What actually moves the needle (and what is PC-dependent)</h2>
+      <p class="sec-desc">Transparent breakdown so enthusiasts know exactly what to expect — and when a router with OpenWrt CAKE SQM is still required.</p>
+
+      <div class="table-box">
+        <table>
+          <thead>
+            <tr>
+              <th>Network Setting</th>
+              <th>Expected Impact</th>
+              <th>Honest Explanation &amp; Trade-Off</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Smart Auto <code>1.0 Gbps</code> ISP-BNG Bypass</strong></td>
+              <td class="tier-hi">High (ISP-specific)</td>
+              <td>Only triggers if Full Test detects &gt;12 ms P95 download bloat on a 2.5G+ NIC hitting an over-provisioned ~1G ISP BNG. Never touches true 2+ Gbps plans.</td>
+            </tr>
+            <tr>
+              <td><strong>NIC IntMod, EEE, Flow Control, LSOv2, RSC Off + <code>TX/RX=512</code></strong></td>
+              <td class="tier-md">Small / Measurable</td>
+              <td>Cuts ~0.2–1.0 ms of NIC packet coalescing &amp; link wake jitter. Slight CPU interrupt trade-off at 1 Gbps bulk loads; HW Checksums remain ON.</td>
+            </tr>
+            <tr>
+              <td><strong>Safe Win11 <code>BBRv2</code> + Kernel Pacing (<code>always</code>)</strong></td>
+              <td class="tier-md">Moderate (under load)</td>
+              <td>CS2 gameplay uses UDP — BBRv2 tames <em>background TCP flows</em> (Steam updates, browser streams, cloud sync) so they don't bloat CS2's queue. 6 loopback tests + auto-rollback.</td>
+            </tr>
+            <tr>
+              <td><strong><code>UDP URO/USO</code>, <code>ms_pacer</code> &amp; Update P2P Off</strong></td>
+              <td class="tier-md">Low / Consistency</td>
+              <td>Prevents OS-level UDP coalescing, removes unused software QoS FIFO overhead, and blocks background Windows Update P2P uploads mid-match.</td>
+            </tr>
+            <tr>
+              <td><strong><code>TcpAckFrequency</code>, <code>TCPNoDelay</code>, <code>AFD=1500</code>, <code>NetworkThrottlingIndex</code></strong></td>
+              <td class="tier-lo">Minimal / PC-Dependent</td>
+              <td>Network-only edge-case keys kept for enthusiast completeness (toggleable in Customize). CS2 uses UDP (&lt;1024 B), so these alone won't drop CS2 ping.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- FAQ -->
+    <section id="faq">
+      <div class="sec-eyebrow">TRANSPARENCY &amp; FAQ</div>
+      <h2>Honest answers about bufferbloat, fiber &amp; anti-cheat.</h2>
+      <div class="faq-grid">
+        <details open>
+          <summary>Can WinJitterLab replace an OpenWrt CAKE / SQM router?</summary>
+          <p>For a <strong>single PC</strong>, WinJitterLab eliminates PC-side NIC coalescing, background TCP bloat, and over-provisioned ~1G ISP BNG download bloat. However, if <strong>multiple devices</strong> in your household saturate upload/download at the same time while you play CS2, only an SQM router running OpenWrt CAKE / FQ-CoDel can enforce whole-home `+0 ms / +0 ms` isolation across every device.</p>
+        </details>
+        <details>
+          <summary>Why does CS2 still show 1–2 ms upload jitter on fiber?</summary>
+          <p>Residential GPON / XGS-PON fiber shares upstream optical wavelengths via Dynamic Bandwidth Allocation (DBA), creating an unavoidable ~1–2 ms scheduling window between your fiber ONT and ISP Hop 2. WinJitterLab detects and flags this PON DBA signature automatically so you don't chase ISP fiber physics in Windows.</p>
+        </details>
+        <details>
+          <summary>Is WinJitterLab 100% safe with FACEIT AC, VAC &amp; Vanguard?</summary>
+          <p>Yes. It is a single readable PowerShell script using only built-in Windows networking cmdlets, standard NIC driver properties, and WPF — zero kernel drivers, zero hooks, zero background services, and zero changes to VBS, HVCI, Secure Boot, TPM, or Defender.</p>
+        </details>
+        <details>
+          <summary>Want full Windows 11 PC debloat, Penalty Software scanner &amp; NVIDIA Auto-OC too?</summary>
+          <p>WinJitterLab stays strictly network-only. For complete Windows 11 optimization, Win11Debloat-class footprint reduction, Steam WebView tuning, Penalty Software scanning, and Smart Stock-Voltage NVIDIA Auto-OC (including 100% of WinJitterLab's network tweaks), check out our sister project: <a href="https://winoptimusprime.github.io/WinCS2Lab/" target="_blank" rel="noopener"><strong>WinCS2Lab</strong></a>.</p>
+        </details>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap foot-inner">
+      <span>MIT License &middot; Strictly Network-Only &middot; Zero Telemetry</span>
+      <div class="foot-links">
+        <a href="https://github.com/WinOptimusPrime/WinJitterLab" target="_blank" rel="noopener">GitHub Repo</a>
+        <a href="https://raw.githubusercontent.com/WinOptimusPrime/WinJitterLab/main/WinJitterLab.ps1" target="_blank" rel="noopener">Inspect Raw Script</a>
+        <a href="https://winoptimusprime.github.io/WinCS2Lab/" target="_blank" rel="noopener">WinCS2Lab (Full PC Suite)</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    function copyCmd() {
+      const text = document.getElementById('irmCmd').textContent.trim();
+      const btn = document.getElementById('copyBtn');
+      navigator.clipboard.writeText(text).then(() => {
+        btn.textContent = 'Copied!';
+        btn.classList.add('copied');
+        setTimeout(() => { btn.textContent = 'Copy'; btn.classList.remove('copied'); }, 2200);
+      });
+    }
+
+    // Live 60 FPS animated Ping & Jitter Waveform demo inside the product preview
+    (function () {
+      const cv = document.getElementById('liveWaveCanvas');
+      if (!cv) return;
+      const ctx = cv.getContext('2d');
+      const N = 160;
+      const pings = [], jits = [];
+      for (let i = 0; i < N; i++) {
+        const base = 5.2 + Math.sin(i * 0.14) * 0.35 + (Math.random() - 0.5) * 0.45;
+        pings.push(base);
+        jits.push(0.45 + Math.abs(Math.sin(i * 0.19)) * 0.35);
+      }
+      let tick = 0, curP = 5.3, tgtP = 5.3, curJ = 0.5, tgtJ = 0.5;
+
+      function resize() {
+        const dpr = Math.min(2, window.devicePixelRatio || 1);
+        cv.width = Math.max(200, Math.floor(cv.clientWidth * dpr));
+        cv.height = Math.max(100, Math.floor(cv.clientHeight * dpr));
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+      resize();
+      window.addEventListener('resize', resize);
+
+      function frame() {
+        tick++;
+        if (tick % 12 === 0) {
+          const spike = (tick % 144 === 0) ? 2.4 : 0;
+          tgtP = 5.15 + Math.sin(tick * 0.03) * 0.35 + (Math.random() - 0.5) * 0.65 + spike;
+          tgtJ = Math.min(3.5, Math.abs(tgtP - curP) * 0.9 + 0.25);
+        }
+        curP += (tgtP - curP) * 0.22;
+        curJ += (tgtJ - curJ) * 0.22;
+        pings.push(curP); pings.shift();
+        jits.push(curJ);  jits.shift();
+
+        if (tick % 6 === 0) {
+          document.getElementById('demoPing').textContent = curP.toFixed(1) + ' ms';
+          document.getElementById('demoJit').textContent  = 'Jitter: ' + curJ.toFixed(2) + ' ms | RFC: ' + (curJ * 0.86).toFixed(2) + ' ms';
+        }
+
+        const w = cv.clientWidth, h = cv.clientHeight;
+        const padL = 36, padR = 12, padT = 10, padB = 14;
+        const pw = w - padL - padR, ph = h - padT - padB, baseY = padT + ph, yMax = 12;
+
+        ctx.clearRect(0, 0, w, h);
+        // Dashed Grid
+        ctx.strokeStyle = '#222228'; ctx.lineWidth = 1; ctx.setLineDash([3, 4]);
+        ctx.fillStyle = '#71717A'; ctx.font = '10px Consolas, monospace';
+        for (let g = 0; g <= 4; g++) {
+          const y = baseY - (g / 4) * ph;
+          ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w - padR, y); ctx.stroke();
+          ctx.fillText(Math.round((yMax * g) / 4) + 'ms', 4, y + 3);
+        }
+        ctx.setLineDash([]);
+
+        function drawSeries(arr, stroke, fillTop, lw) {
+          const step = pw / (arr.length - 1);
+          const grad = ctx.createLinearGradient(0, padT, 0, baseY);
+          grad.addColorStop(0, fillTop);
+          grad.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.beginPath();
+          ctx.moveTo(padL, baseY);
+          for (let i = 0; i < arr.length; i++) {
+            const x = padL + i * step;
+            const y = baseY - (Math.min(yMax, Math.max(0, arr[i])) / yMax) * ph;
+            ctx.lineTo(x, y);
+          }
+          ctx.lineTo(padL + pw, baseY);
+          ctx.closePath();
+          ctx.fillStyle = grad;
+          ctx.fill();
+
+          ctx.beginPath();
+          for (let i = 0; i < arr.length; i++) {
+            const x = padL + i * step;
+            const y = baseY - (Math.min(yMax, Math.max(0, arr[i])) / yMax) * ph;
+            if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+          }
+          ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.stroke();
+
+          const ly = baseY - (Math.min(yMax, Math.max(0, arr[arr.length - 1])) / yMax) * ph;
+          ctx.beginPath(); ctx.arc(padL + pw, ly, lw + 1.5, 0, Math.PI * 2);
+          ctx.fillStyle = stroke; ctx.fill();
+        }
+
+        drawSeries(pings, '#38BDF8', 'rgba(56,189,248,0.25)', 2.1);
+        drawSeries(jits,  '#FB923C', 'rgba(251,146,60,0.18)', 1.6);
+        requestAnimationFrame(frame);
+      }
+      requestAnimationFrame(frame);
+    })();
+
+    fetch('https://api.github.com/repos/WinOptimusPrime/WinJitterLab')
+      .then(r => r.ok ? r.json() : null)
+      .then(d => { if (d && typeof d.stargazers_count === 'number') document.getElementById('ghStars').textContent = '★ ' + d.stargazers_count; })
+      .catch(() => {});
+  </script>
+</body>
+</html>
