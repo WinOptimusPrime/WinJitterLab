@@ -35,7 +35,7 @@ param(
 )
 
 $ErrorActionPreference = 'Continue'
-$script:Version    = '1.2.0'
+$script:Version    = '1.2.1'
 $script:DataDir    = Join-Path $env:USERPROFILE 'WinJitterLab'
 $script:BackupPath = Join-Path $script:DataDir 'baseline_backup.json'
 
@@ -187,6 +187,8 @@ function Save-BaselineOnce([string]$NicName) {
     $usoMatch    = [regex]::Match($udpGl, 'Send Offload State\s*:\s*(\S+)')
     $afdPath = 'HKLM:\SYSTEM\CurrentControlSet\Services\AFD\Parameters'
     $afdProps = if (Test-Path $afdPath) { Get-ItemProperty $afdPath -ErrorAction SilentlyContinue } else { $null }
+    $mmcssPath = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile'
+    $mmcssProps = if (Test-Path $mmcssPath) { Get-ItemProperty $mmcssPath -ErrorAction SilentlyContinue } else { $null }
 
     $backup = [ordered]@{
         SavedAt                  = (Get-Date).ToString('o')
@@ -202,6 +204,8 @@ function Save-BaselineOnce([string]$NicName) {
         UdpUso                   = if ($usoMatch.Success) { $usoMatch.Groups[1].Value } else { 'enabled' }
         AfdFastSend              = if ($afdProps -and $null -ne $afdProps.FastSendDatagramThreshold) { $afdProps.FastSendDatagramThreshold } else { $null }
         AfdFastCopy              = if ($afdProps -and $null -ne $afdProps.FastCopyReceiveThreshold)  { $afdProps.FastCopyReceiveThreshold } else { $null }
+        MmcssNetThrottle         = if ($mmcssProps -and $null -ne $mmcssProps.NetworkThrottlingIndex) { $mmcssProps.NetworkThrottlingIndex } else { $null }
+        MmcssSysResp             = if ($mmcssProps -and $null -ne $mmcssProps.SystemResponsiveness)   { $mmcssProps.SystemResponsiveness } else { $null }
     }
     $backup | ConvertTo-Json -Depth 5 | Set-Content -Path $script:BackupPath -Encoding UTF8
     return "Saved original baseline to $script:BackupPath"
@@ -221,6 +225,8 @@ function Invoke-LowJitterNicProfileAction {
         'EnableGreenEthernet'     = 0
         'GigaLite'                = 0
         'PowerSavingMode'         = 0
+        '*WakeOnMagicPacket'      = 0
+        '*WakeOnPattern'          = 0
         '*LsoV2IPv4'              = 0
         '*LsoV2IPv6'              = 0
         '*RscIPv4'                = 0
@@ -240,12 +246,30 @@ function Invoke-LowJitterNicProfileAction {
             $changedCount++
         }
     }
+    # Set optimal TX=512 & RX=512 buffers (batched with -NoRestart so only ONE reconnect occurs)
+    foreach ($bufKw in @('*TransmitBuffers', '*ReceiveBuffers')) {
+        $bm = $existing | Where-Object { $_.RegistryKeyword -eq $bufKw }
+        if ($bm) {
+            $minV = [int]$bm.NumericParameterMinValue; $maxV = [int]$bm.NumericParameterMaxValue
+            if (512 -ge $minV -and 512 -le $maxV -and (($bm.RegistryValue -join ',') -ne '512')) {
+                Set-NetAdapterAdvancedProperty -Name $nic.Name -RegistryKeyword $bufKw -RegistryValue 512 -NoRestart -ErrorAction SilentlyContinue
+                $changedCount++
+            }
+        }
+    }
+    netsh int tcp set global rss=enabled | Out-Null
+    netsh int tcp set global rsc=disabled | Out-Null
     netsh int udp set global uro=disabled | Out-Null
     netsh int udp set global uso=disabled | Out-Null
     $afdPath = 'HKLM:\SYSTEM\CurrentControlSet\Services\AFD\Parameters'
     if (Test-Path $afdPath) {
         Set-ItemProperty -Path $afdPath -Name 'FastSendDatagramThreshold' -Value 1500 -Type DWord -ErrorAction SilentlyContinue
         Set-ItemProperty -Path $afdPath -Name 'FastCopyReceiveThreshold'  -Value 1500 -Type DWord -ErrorAction SilentlyContinue
+    }
+    $mmcssPath = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile'
+    if (Test-Path $mmcssPath) {
+        Set-ItemProperty -Path $mmcssPath -Name 'NetworkThrottlingIndex' -Value ([uint32]0xFFFFFFFF) -Type DWord -ErrorAction SilentlyContinue
+        Set-ItemProperty -Path $mmcssPath -Name 'SystemResponsiveness'   -Value 10 -Type DWord -ErrorAction SilentlyContinue
     }
     $pacer = Get-NetAdapterBinding -Name $nic.Name -ComponentID 'ms_pacer' -ErrorAction SilentlyContinue
     if ($pacer -and $pacer.Enabled) {
@@ -256,7 +280,7 @@ function Invoke-LowJitterNicProfileAction {
         Restart-NetAdapter -Name $nic.Name -ErrorAction SilentlyContinue
         $null = Wait-NicUp -NicName $nic.Name
     }
-    return "[OK] Applied Low-Jitter NIC + OS UDP/AFD profile on '$($nic.Name)' ($changedCount settings updated; backup saved)."
+    return "[OK] Applied Low-Jitter NIC (TX/RX=512) + MMCSS + OS UDP/AFD profile on '$($nic.Name)' ($changedCount settings updated; backup saved)."
 }
 
 function Invoke-SafeBbr2Action {
@@ -294,18 +318,10 @@ function Invoke-OneClickOptimizeAction {
     if (-not $nic) { return "[ERROR] No active Ethernet adapter detected." }
     $null = Save-BaselineOnce -NicName $nic.Name
 
-    # 1. Safe Low-Jitter NIC + Optimal TX/RX (512 when supported) + OS UDP/AFD + ms_pacer off
+    # 1. Complete Low-Jitter NIC (TX/RX=512, offloads/EEE/WoL off) + MMCSS + OS UDP/AFD + ms_pacer off (single reconnect)
     $nicRes = Invoke-LowJitterNicProfileAction
-    $txProp = Get-NetAdapterAdvancedProperty -Name $nic.Name -RegistryKeyword '*TransmitBuffers' -ErrorAction SilentlyContinue
-    if ($txProp) {
-        $minV = [int]$txProp.NumericParameterMinValue; $maxV = [int]$txProp.NumericParameterMaxValue
-        if (512 -ge $minV -and 512 -le $maxV -and ([string]$txProp.RegistryValue) -ne '512') {
-            Set-NetAdapterAdvancedProperty -Name $nic.Name -RegistryKeyword '*TransmitBuffers' -RegistryValue 512 -ErrorAction SilentlyContinue
-            $null = Wait-NicUp -NicName $nic.Name
-        }
-    }
 
-    # 2. Safe BBRv2 + Kernel Pacing=always + Loopback Protection & Stress Test
+    # 2. Safe BBRv2 + Kernel Pacing=always + Loopback Protection & Stress Test (zero disconnect)
     $bbrRes = Invoke-SafeBbr2Action
 
     $extra = if ($nic.LinkSpeed -match '2\.5 Gbps|5 Gbps|10 Gbps') {
@@ -313,9 +329,9 @@ function Invoke-OneClickOptimizeAction {
     } else { "" }
 
     if ($bbrRes -match 'ROLLBACK') {
-        return "[PARTIAL OK] Low-Jitter NIC applied; BBRv2 rolled back to CUBIC (loopback safety).$extra"
+        return "[PARTIAL OK] Low-Jitter CS2 NIC + MMCSS applied; BBRv2 rolled back to CUBIC (loopback safety).$extra"
     }
-    return "[1-CLICK OPTIMIZED] Low-Jitter NIC + TX=512 + ms_pacer Off + Safe BBRv2 + Pacing=always active (all loopback tests PASS; backup saved).$extra"
+    return "[1-CLICK OPTIMIZED] Exact optimal CS2 config active: Low-Jitter NIC + TX/RX=512 + MMCSS + ms_pacer Off + Safe BBRv2 + Pacing=always (all loopback tests PASS; backup saved).$extra"
 }
 
 function Invoke-ToggleLinkSpeedAction {
@@ -379,6 +395,12 @@ function Invoke-FactoryRevertAction {
     else { Set-ItemProperty -Path $afdPath -Name 'FastSendDatagramThreshold' -Value ([int]$bak.AfdFastSend) -Type DWord -ErrorAction SilentlyContinue }
     if ($null -eq $bak.AfdFastCopy) { Remove-ItemProperty -Path $afdPath -Name 'FastCopyReceiveThreshold' -ErrorAction SilentlyContinue }
     else { Set-ItemProperty -Path $afdPath -Name 'FastCopyReceiveThreshold' -Value ([int]$bak.AfdFastCopy) -Type DWord -ErrorAction SilentlyContinue }
+
+    $mmcssPath = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile'
+    if (Test-Path $mmcssPath) {
+        if ($null -ne $bak.MmcssNetThrottle) { Set-ItemProperty -Path $mmcssPath -Name 'NetworkThrottlingIndex' -Value ([uint32]$bak.MmcssNetThrottle) -Type DWord -ErrorAction SilentlyContinue }
+        if ($null -ne $bak.MmcssSysResp)     { Set-ItemProperty -Path $mmcssPath -Name 'SystemResponsiveness'   -Value ([int]$bak.MmcssSysResp) -Type DWord -ErrorAction SilentlyContinue }
+    }
 
     $pacer = Get-NetAdapterBinding -Name $nicName -ComponentID 'ms_pacer' -ErrorAction SilentlyContinue
     if ($pacer) {
