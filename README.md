@@ -4,7 +4,7 @@
 
 **Fix CS2 Jitter, Packet Loss &amp; Bufferbloat Without an SQM Router — 60Hz Live Telemetry Dashboard, Regional FACEIT/Valve Map &amp; Live Network Auditor**
 
-[![Version](https://img.shields.io/badge/version-v4.2-6366F1?style=flat-square)](https://github.com/WinOptimusPrime/WinJitterLab)
+[![Version](https://img.shields.io/badge/version-v4.3-6366F1?style=flat-square)](https://github.com/WinOptimusPrime/WinJitterLab)
 [![Platform](https://img.shields.io/badge/Windows_10%2F11-PowerShell_5.1%2B-18181B?style=flat-square&logo=windows11&logoColor=white)](https://github.com/WinOptimusPrime/WinJitterLab)
 [![Anti-Cheat](https://img.shields.io/badge/FACEIT_%7C_VAC_%7C_Vanguard-100%25_Safe-10B981?style=flat-square)](#safety--transparency)
 [![License](https://img.shields.io/badge/License-MIT-27272A?style=flat-square)](LICENSE)
@@ -108,10 +108,10 @@ After CS2's network telemetry update exposed live **`↓Jitter` / `↑Jitter`** 
 
 ---
 
-## Features Inside the v4.2 Obsidian Dashboard
+## Features Inside the v4.3 Obsidian Dashboard
 
 ### 1. Live 9-Point Network & Bufferbloat Auditor + Readiness Score
-- **Live `NET AUDIT` Readiness Badge (`0–100%`):** Locale-independent real-time audit checking **strictly network settings**: NIC TX/RX buffers (`512/512`), offloads/EEE/IntMod, NIC power & High IRQ priority, `ms_pacer`/NDIS bindings, Safe `BBRv2` + `pacingprofile=always` + `loopbacklargemtu=disable`, UDP URO/USO & TCP RSC, optional Cloudflare DNS & TCP NoDelay, Network Throttling / Update P2P / AFD, and pre-change backup snapshot.
+- **Live `NET AUDIT` Readiness Badge (`0–100%`):** Locale-independent real-time audit checking **strictly network settings**: NIC TX/RX buffers (`512/512`), offloads/EEE/IntMod, NIC power, PCI MSI Mode & High IRQ priority, `ms_pacer`/NDIS bindings, Safe `BBRv2` + `pacingprofile=always` + `loopbacklargemtu=disable`, UDP URO/USO & TCP RSC, optional Cloudflare DNS & TCP NoDelay, Network Throttling / Update P2P / AFD, and pre-change backup snapshot.
 - **Color-Coded `[OK]` / `[TODO]` Checklist + Live Execution Log:** Click **`Live Network Audit`** (or the header `NET AUDIT` badge) to inspect every setting in real time and watch timestamped optimization/restore logs stream live — or run `.\WinJitterLab.ps1 -AuditOnly` in terminal.
 
 ### 2. Auto-Zoom Regional Map — Live FACEIT & Valve CS2 Relays
@@ -125,10 +125,10 @@ After CS2's network telemetry update exposed live **`↓Jitter` / `↑Jitter`** 
 - **Network Quality Ratings + Bufferbloat Grade:** Live **`CS2 Gaming`**, **`Streaming`**, and **`Voice / RTC`** quality badges alongside your **`A+` to `F`** Bufferbloat Grade and **Min / Med / P95** whisker distribution bars.
 
 ### 4. Modular `1-Click Optimize (CS2 Optimal)` + `Customize (7/7)` + `Restore`
-Before changing **anything**, WinJitterLab automatically scans and saves **every single original Windows, NIC, DNS, registry, binding, and power value** of your machine into `%USERPROFILE%\WinJitterLab\original_machine_defaults.json` (never overwritten), so clicking **`Restore`** puts every single setting right back to your PC's exact original state.
+Before changing **anything**, WinJitterLab automatically scans and saves **every original network, NIC, DNS, TCP/UDP, binding, and network-registry value** of your machine into `%USERPROFILE%\WinJitterLab\original_machine_defaults.json` (never overwritten), so clicking **`Restore`** puts every single network setting right back without ever touching unrelated CPU/GPU/power-plan settings.
 
 Auto-detects your active wired Ethernet adapter **regardless of adapter name or vendor** (**Realtek, Intel I219/I225/I226, Killer, Marvell/Aquantia, Broadcom**), then applies:
-- **Universal Low-Jitter NIC Profile:** Sets **both `Transmit Buffers = 512` and `Receive Buffers = 512`** (auto-snapped to your driver's valid step), disables `Interrupt Moderation`, `Flow Control`, `EEE / Advanced EEE / Green Ethernet / Gigabit Lite / Power Saving`, `LSOv2 (IPv4/IPv6)`, `RSC (IPv4/IPv6)`, `ARP/NS Offload`, `Wake-on-LAN`, OS NIC Power Management, dynamic `PnPCapabilities = 24` / `PowerDownPll = 0`, and sets NIC Interrupt Priority = **High** (`DevicePriority = 3`, keeping default MSI-X routing) while keeping Hardware Checksum Offloads (`Rx & Tx Enabled`).
+- **Universal Low-Jitter NIC Profile:** Sets **both `Transmit Buffers = 512` and `Receive Buffers = 512`** (auto-snapped to your driver's valid step), disables `Interrupt Moderation`, `Flow Control`, `EEE / Advanced EEE / Green Ethernet / Gigabit Lite / Power Saving`, `LSOv2 (IPv4/IPv6)`, `RSC (IPv4/IPv6)`, `ARP/NS Offload`, `Wake-on-LAN`, OS NIC Power Management, dynamic `PnPCapabilities = 24` / `PowerDownPll = 0`, enables hardware-safe NIC **PCI MSI Mode** (`MSISupported = 1` where supported) and sets NIC Interrupt Priority = **High** (`DevicePriority = 3`, keeping default MSI-X routing) while keeping Hardware Checksum Offloads (`Rx & Tx Enabled`).
 - **Smart Auto ISP-BNG Bypass:** If your Full Test detects a multi-gig NIC (`2.5G+`) hitting an over-provisioned ~1 Gbps ISP BNG with heavy download bloat, `1-Click Optimize` automatically locks `1.0 Gbps Full Duplex` too (safely leaving 2+ Gbps plans untouched, and fully reversible with **`Restore`**).
 - **Pure Network OS Stack (Zero Non-Network Bloat):** Disables unnecessary NDIS filters (`ms_pacer`, `ms_lldp`, `ms_lltdio`, `ms_rspndr`), optional **Cloudflare IPv4/IPv6 DNS (`1.1.1.1` / `1.0.0.1`)**, disables `UDP URO/USO`, `TCP RSC`, NetBIOS, legacy tunnels (`teredo`/`isatap`/`6to4`), Windows Update P2P (`DODownloadMode = 0`), and `NetworkThrottlingIndex = 0xFFFFFFFF` — plus optional low/PC-dependent network keys (`TcpAckFrequency`, `TCPNoDelay`, `AFD=1500`), all toggleable in **`Customize (7/7)`** and 100% reversible via **`Restore`**.
 - **Safe Windows 11 BBRv2 + Kernel TCP Pacing (`pacingprofile=always`):** Disables IPv4 & IPv6 `loopbacklargemtu` **first** (prevents Win11 24H2/25H2 Steam `steamwebhelper` crashes), runs 6 live `127.0.0.1` + `::1` stress tests, and **auto-rolls back to CUBIC** if any test fails.
