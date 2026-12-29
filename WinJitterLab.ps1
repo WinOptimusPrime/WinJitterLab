@@ -156,22 +156,24 @@ public sealed class WjlSpeedEngine : IDisposable
         _cts = new CancellationTokenSource();
         InitClient();
         var ct = _cts.Token;
-        var chunk = new byte[65536];
+        var chunk = new byte[32768];
         new Random().NextBytes(chunk);
         _workers = new Task[streams];
         for (int i = 0; i < streams; i++)
         {
+            int workerIdx = i;
             _workers[i] = Task.Run(async () =>
             {
+                if (workerIdx > 0) { try { await Task.Delay(workerIdx * 120, ct).ConfigureAwait(false); } catch { return; } }
                 while (!ct.IsCancellationRequested)
                 {
                     bool failed = false;
                     try
                     {
-                        using (var content = new WjlProgressContent(chunk, 16 * 1024 * 1024, n => Interlocked.Add(ref _bytes, n), ct))
+                        using (var content = new WjlProgressContent(chunk, 12 * 1024 * 1024, n => Interlocked.Add(ref _bytes, n), ct))
                         using (var resp = await _client.PostAsync("https://speed.cloudflare.com/__up", content, ct).ConfigureAwait(false))
                         {
-                            // completed 16MB upload chunk
+                            // completed 12MB upload chunk
                         }
                     }
                     catch (OperationCanceledException) { break; }
@@ -1037,7 +1039,7 @@ $script:WpfXaml = @"
                                 <GradientStop Color="#0B142A" Offset="1.0"/>
                             </LinearGradientBrush>
                         </Border.Background>
-                        <Canvas x:Name="ChartCanvas" Background="Transparent" MinHeight="165"/>
+                        <Canvas x:Name="ChartCanvas" Background="Transparent" MinHeight="90"/>
                     </Border>
 
                     <!-- Latency Percentile Whisker Strip (Unloaded / DL / UL Min-Med-P95) -->
@@ -1105,9 +1107,9 @@ $script:WpfXaml = @"
 
                     <!-- Map Header -->
                     <DockPanel Grid.Row="0" Margin="0,0,0,5">
-                        <TextBlock Text="REGIONAL ROUTE MAP" FontSize="10" FontWeight="Bold" Foreground="#94A3B8" VerticalAlignment="Center"/>
+                        <TextBlock Text="REGIONAL ROUTE MAP" FontSize="10" FontWeight="Bold" Foreground="#94A3B8" VerticalAlignment="Center" Margin="0,0,8,0"/>
                         <Button x:Name="BtnMapZoom" Content="World" Style="{StaticResource ActionBtn}" Padding="7,2" FontSize="9.5" DockPanel.Dock="Right" Margin="6,0,0,0" ToolTip="Toggle zoomed Regional view vs Full World map"/>
-                        <TextBlock x:Name="TxtMapHud" Text="Locating..." FontSize="9.5" Foreground="#38BDF8" FontFamily="Consolas" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="TxtMapHud" Text="Locating..." FontSize="9.5" Foreground="#38BDF8" FontFamily="Consolas" HorizontalAlignment="Right" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                     </DockPanel>
 
                     <!-- Vector World Map Canvas -->
@@ -1266,6 +1268,10 @@ function Start-WinJitterLabGui {
         DistDirty     = $true
         Sent          = 0
         Lost          = 0
+        UnloadedSent  = 0
+        UnloadedLost  = 0
+        LoadedSent    = 0
+        LoadedLost    = 0
         Grade         = '--'
         GradeColor    = '#64748B'
         AimGame       = '--'
@@ -1409,6 +1415,8 @@ function Start-WinJitterLabGui {
         $S.ServersList = @($ranked)
         if ($ranked.Count -gt 0) {
             $best = $ranked[0]
+            $bestGame = $ranked | Where-Object { $_.Tag -in 'FACEIT','VALVE' } | Select-Object -First 1
+            if ($bestGame -and ($bestGame.PingMs -le ($best.PingMs + 3.0))) { $best = $bestGame }
             $S.TargetIp   = $best.IP; $S.TargetName = "$($best.Name) ($($best.IP))"
             $S.TargetLat  = $best.Lat; $S.TargetLon = $best.Lon; $S.TargetCode = $best.Code
             $S.Hop3Text   = "$($best.PingMs) ms"
@@ -1449,7 +1457,7 @@ function Start-WinJitterLabGui {
             $S.DlMbps = 0.0; $S.UlMbps = 0.0
             $S.DlBloatText = 'DL Active: Waiting...'; $S.UlBloatText = 'UL Active: Waiting...'
             $S.Step1Text = 'Running...'; $S.Step2Text = 'Waiting...'; $S.Step3Text = 'Waiting...'
-            $S.Sent = 0; $S.Lost = 0
+            $S.Sent = 0; $S.Lost = 0; $S.UnloadedSent = 0; $S.UnloadedLost = 0; $S.LoadedSent = 0; $S.LoadedLost = 0
             if ($S.RunCount -eq 1) {
                 $S.Grade = '--'; $S.GradeColor = '#64748B'; $S.AimGame = '--'; $S.AimStream = '--'; $S.AimRtc = '--'
                 $S.DistU = $null; $S.DistDl = $null; $S.DistUl = $null; $S.DistDirty = $true
@@ -1483,10 +1491,10 @@ function Start-WinJitterLabGui {
             $uIsp  = New-Object System.Collections.Generic.List[double]
             $prevMs = -1.0; $rfcVal = 0.0; $endU = [datetime]::UtcNow.AddSeconds(4.5); $tk = 0
             while ([datetime]::UtcNow -lt $endU -and -not $S.Cancel) {
-                $S.Sent++
+                $S.Sent++; $S.UnloadedSent++
                 $okPing = $false; $ms = 0.0
                 try { $sw.Restart(); $rep = $ping.Send($target, 800, $buf, $opts); $sw.Stop(); if ($rep.Status -eq 'Success') { $okPing = $true; $ms = $sw.Elapsed.TotalMilliseconds } } catch {}
-                if ($okPing) { & $pushSample $ms 1 ([ref]$prevMs) ([ref]$rfcVal) $uList $true } else { $S.Lost++ }
+                if ($okPing) { & $pushSample $ms 1 ([ref]$prevMs) ([ref]$rfcVal) $uList $true } else { $S.Lost++; $S.UnloadedLost++ }
                 if (($tk % 3 -eq 0) -and $gw) {
                     try { $sw.Restart(); $r1 = $ping.Send($gw, 250, $buf, $opts); $sw.Stop(); if ($r1.Status -eq 'Success') { $uGw.Add($sw.Elapsed.TotalMilliseconds); $S.Hop1Text = ("{0:F2} ms" -f $sw.Elapsed.TotalMilliseconds) } } catch {}
                 } elseif (($tk % 3 -eq 1) -and $ispHop) {
@@ -1516,10 +1524,10 @@ function Start-WinJitterLabGui {
                     $S.DlMbps = if ($el -gt 0.6) { ($S.DlMbps * 0.45) + ($inst * 0.55) } else { $inst }
                     $lastB = $curB; $lastT = $el
                 }
-                $S.Sent++
+                $S.Sent++; $S.LoadedSent++
                 $okPing = $false; $ms = 0.0
                 try { $sw.Restart(); $rep = $ping.Send($target, 800, $buf, $opts); $sw.Stop(); if ($rep.Status -eq 'Success') { $okPing = $true; $ms = $sw.Elapsed.TotalMilliseconds } } catch {}
-                if ($okPing) { & $pushSample $ms 2 ([ref]$prevMs) ([ref]$rfcVal) $dlList ($el -ge 1.0) } else { $S.Lost++ }
+                if ($okPing) { & $pushSample $ms 2 ([ref]$prevMs) ([ref]$rfcVal) $dlList ($el -ge 1.0) } else { $S.Lost++; $S.LoadedLost++ }
                 if (($tk % 3 -eq 0) -and $gw -and $el -ge 1.0) {
                     try { $sw.Restart(); $r1 = $ping.Send($gw, 300, $buf, $opts); $sw.Stop(); if ($r1.Status -eq 'Success') { $dlGwList.Add($sw.Elapsed.TotalMilliseconds) } } catch {}
                 }
@@ -1550,10 +1558,10 @@ function Start-WinJitterLabGui {
                     $S.UlMbps = if ($el -gt 0.6) { ($S.UlMbps * 0.45) + ($inst * 0.55) } else { $inst }
                     $lastB = $curB; $lastT = $el
                 }
-                $S.Sent++
+                $S.Sent++; $S.LoadedSent++
                 $okPing = $false; $ms = 0.0
                 try { $sw.Restart(); $rep = $ping.Send($target, 800, $buf, $opts); $sw.Stop(); if ($rep.Status -eq 'Success') { $okPing = $true; $ms = $sw.Elapsed.TotalMilliseconds } } catch {}
-                if ($okPing) { & $pushSample $ms 3 ([ref]$prevMs) ([ref]$rfcVal) $ulList ($el -ge 1.0) } else { $S.Lost++ }
+                if ($okPing) { & $pushSample $ms 3 ([ref]$prevMs) ([ref]$rfcVal) $ulList ($el -ge 1.0) } else { $S.Lost++; $S.LoadedLost++ }
                 if (($tk % 3 -eq 0) -and $gw -and $el -ge 1.0) {
                     try { $sw.Restart(); $r1 = $ping.Send($gw, 300, $buf, $opts); $sw.Stop(); if ($r1.Status -eq 'Success') { $ulGwList.Add($sw.Elapsed.TotalMilliseconds) } } catch {}
                 }
@@ -1568,8 +1576,8 @@ function Start-WinJitterLabGui {
             $S.UlBloatText = ("UL Active: +{0:F1}ms (P95 +{1:F1}ms)" -f $ulBloatMed, $ulBloatP95)
             $S.Step3Text   = ("{0:F0} Mbps | +{1:F1}ms" -f $S.UlMbps, $ulBloatMed)
 
-            # CLOUDFLARE AIM RATINGS + BUFFERBLOAT GRADE
-            $lossPct = if ($S.Sent -gt 0) { ($S.Lost * 100.0) / $S.Sent } else { 0.0 }
+            # QUALITY RATINGS + BUFFERBLOAT GRADE (uses Unloaded Packet Loss so 100%-saturation router tail-drops don't fake idle loss)
+            $lossPct = if ($S.UnloadedSent -gt 0) { ($S.UnloadedLost * 100.0) / $S.UnloadedSent } elseif ($S.Sent -gt 0) { ($S.Lost * 100.0) / $S.Sent } else { 0.0 }
             $uMed = if ($uStats) { $uStats.Med } else { 20.0 }
             $uJit = if ($uStats) { $uStats.AvgJit } else { 2.0 }
             $dlSc = [Math]::Max($dlBloatMed, $dlBloatP95 * 0.65); $ulSc = [Math]::Max($ulBloatMed, $ulBloatP95 * 0.65); $worstB = [Math]::Max($dlSc, $ulSc)
@@ -1637,7 +1645,7 @@ function Start-WinJitterLabGui {
     $liveMonBlock = {
         param($S)
         $S.Running = $true; $S.Mode = 'MONITOR'; $S.Cancel = $false; $S.ActiveStep = 1
-        $S.Phase = 'LIVE 60Hz MONITOR (5Hz ICMP)'; $S.Sent = 0; $S.Lost = 0
+        $S.Phase = 'LIVE 60Hz MONITOR (5Hz ICMP)'; $S.Sent = 0; $S.Lost = 0; $S.UnloadedSent = 0; $S.UnloadedLost = 0; $S.LoadedSent = 0; $S.LoadedLost = 0
         [void]$S.PingHistory.Clear(); [void]$S.JitterHistory.Clear(); [void]$S.PhaseHistory.Clear()
 
         $target = $S.TargetIp
@@ -1868,10 +1876,12 @@ function Start-WinJitterLabGui {
             [void]$mapCanvas.Children.Add($pg)
         }
 
-        # Relay Nodes: FACEIT (Orange #FF5500) vs Valve CS2 (Cyan/Emerald #38BDF8/#10B981) + crisp city/ping labels!
-        $labeledKeys = @{}
+        # Relay Nodes: FACEIT (Orange #FF5500) vs Valve CS2 (Cyan #38BDF8) + non-overlapping city/ping labels!
+        $placedLabels = New-Object System.Collections.Generic.List[object]
         $visibleSrvs = @($state.ServersList | Where-Object { $state.ServerFilter -eq 'ALL' -or $_.Tag -eq $state.ServerFilter })
-        foreach ($srv in $visibleSrvs) {
+        # Draw selected server first for label priority so its city tag is never hidden by nearby nodes
+        $orderedSrvs = @($visibleSrvs | Where-Object { $_.IP -eq $state.TargetIp }) + @($visibleSrvs | Where-Object { $_.IP -ne $state.TargetIp })
+        foreach ($srv in $orderedSrvs) {
             $slat = [double]$srv.Lat; $slon = [double]$srv.Lon
             if ($slon -lt ($minLon - 2) -or $slon -gt ($maxLon + 2) -or $slat -lt ($minLat - 2) -or $slat -gt ($maxLat + 2)) { continue }
             $sp = & $proj $slat $slon
@@ -1884,16 +1894,24 @@ function Start-WinJitterLabGui {
             [Windows.Controls.Canvas]::SetLeft($el, $sp.X - ($sz / 2.0)); [Windows.Controls.Canvas]::SetTop($el, $sp.Y - ($sz / 2.0))
             [void]$mapCanvas.Children.Add($el)
 
-            $coordKey = "$([Math]::Round($slat,0)),$([Math]::Round($slon,0))"
-            if ($isZoomed -and ($isSel -or ($srv.Tag -in 'FACEIT','VALVE' -and -not $labeledKeys.ContainsKey($coordKey)))) {
-                $labeledKeys[$coordKey] = $true
-                $tag = New-Object Windows.Controls.TextBlock
-                $tag.Text = ("{0} {1:F0}ms" -f $srv.Code, $srv.PingMs)
-                $tag.FontSize = 8.2; $tag.FontFamily = New-Object Windows.Media.FontFamily('Consolas')
-                $tag.FontWeight = if ($isSel) { 'Bold' } else { 'Normal' }
-                $tag.Foreground = $brushConv.ConvertFrom($(if ($isSel) { '#FFFFFF' } elseif ($isFaceit) { '#FB923C' } else { '#7DD3FC' }))
-                [Windows.Controls.Canvas]::SetLeft($tag, $sp.X + 5); [Windows.Controls.Canvas]::SetTop($tag, $sp.Y - 6)
-                [void]$mapCanvas.Children.Add($tag)
+            if ($isZoomed -and ($isSel -or $srv.Tag -in 'FACEIT','VALVE')) {
+                $lx = $sp.X + 6; $ly = $sp.Y - 6
+                $collides = $false
+                if (-not $isSel) {
+                    foreach ($pl in $placedLabels) {
+                        if ([Math]::Abs($lx - $pl.X) -lt 48 -and [Math]::Abs($ly - $pl.Y) -lt 12) { $collides = $true; break }
+                    }
+                }
+                if (-not $collides) {
+                    $placedLabels.Add([PSCustomObject]@{ X = $lx; Y = $ly })
+                    $tag = New-Object Windows.Controls.TextBlock
+                    $tag.Text = ("{0} {1:F0}ms" -f $srv.Code, $srv.PingMs)
+                    $tag.FontSize = 8.2; $tag.FontFamily = New-Object Windows.Media.FontFamily('Consolas')
+                    $tag.FontWeight = if ($isSel) { 'Bold' } else { 'Normal' }
+                    $tag.Foreground = $brushConv.ConvertFrom($(if ($isSel) { '#FFFFFF' } elseif ($isFaceit) { '#FB923C' } else { '#7DD3FC' }))
+                    [Windows.Controls.Canvas]::SetLeft($tag, $lx); [Windows.Controls.Canvas]::SetTop($tag, $ly)
+                    [void]$mapCanvas.Children.Add($tag)
+                }
             }
         }
 
@@ -2060,10 +2078,19 @@ function Start-WinJitterLabGui {
         if ($null -ne $state.AvgJit)   { $ctl.TxtLiveJitter.Text = ("Jitter: {0:F2} ms  |  RFC: {1:F2} ms" -f $state.AvgJit, $state.RfcJit) }
         $ctl.TxtPingRange.Text = $state.RangeText
 
-        $lossPct = if ($state.Sent -gt 0) { ($state.Lost * 100.0) / $state.Sent } else { 0.0 }
+        $hasIdleSplit = ($state.UnloadedSent -gt 0)
+        $lossPct = if ($hasIdleSplit) { ($state.UnloadedLost * 100.0) / $state.UnloadedSent } elseif ($state.Sent -gt 0) { ($state.Lost * 100.0) / $state.Sent } else { 0.0 }
         $ctl.TxtLossPct.Text = ("{0:F1}%" -f $lossPct)
-        $ctl.TxtLossPct.Foreground = $brushConv.ConvertFrom($(if ($lossPct -gt 0) { '#F43F5E' } else { '#10B981' }))
-        $ctl.TxtLossCounts.Text = "  ($($state.Lost) / $($state.Sent))"
+        $ctl.TxtLossPct.Foreground = $brushConv.ConvertFrom($(if ($lossPct -gt 0) { '#F43F5E' } elseif ($state.LoadedLost -gt 0) { '#F59E0B' } else { '#10B981' }))
+        if ($hasIdleSplit -and $state.LoadedSent -gt 0) {
+            if ($state.LoadedLost -gt 0) {
+                $ctl.TxtLossCounts.Text = "  ($($state.UnloadedLost)/$($state.UnloadedSent) idle | $($state.LoadedLost)/$($state.LoadedSent) load)"
+            } else {
+                $ctl.TxtLossCounts.Text = "  (0/$($state.Sent) total)"
+            }
+        } else {
+            $ctl.TxtLossCounts.Text = "  ($($state.Lost) / $($state.Sent))"
+        }
         $ctl.TxtPhase.Text = $state.Phase; $ctl.TxtTargetLabel.Text = "Target: $($state.TargetName)"
 
         $ctl.TxtStep1.Text = $state.Step1Text; $ctl.TxtStep2.Text = $state.Step2Text; $ctl.TxtStep3.Text = $state.Step3Text
