@@ -47,7 +47,7 @@ Instead, it is designed for **enthusiasts looking for transparent telemetry and 
 | **`UDP URO/USO`, `ms_pacer` & Update P2P Off** | **Low / Consistency** | Prevents OS-level UDP coalescing, removes unused QoS FIFO overhead, and stops background Windows Update P2P uploads mid-match. |
 | **`TcpAckFrequency`, `TCPNoDelay`, `AFD=1500`, `NetworkThrottlingIndex`** | **Minimal / PC-Dependent** | Purely network-related edge-case keys kept for completeness (toggleable in **Customize**). CS2 uses UDP (`<1024 B`), so Nagle/AFD won't lower CS2 ping on their own — results are subtle and system-dependent. |
 
-**Strictly Network-Only Scope (Zero Non-Network OS Changes):** WinJitterLab ONLY modifies network adapter, NDIS, TCP/UDP, DNS, and network-throttling/P2P settings — never touching CPU/GPU power plans, timers, services, Windows shell, VBS/HVCI/Defender, MPO, or unsafe NIC core pinning. *(For full Windows 11 PC fine-tuning, debloat & NVIDIA Auto-OC, see our sister tool **[WinCS2Lab](https://github.com/WinOptimusPrime/WinCS2Lab)**.)*
+**Strictly Network-Only Scope (Zero Non-Network OS Changes):** WinJitterLab ONLY modifies network adapter, NDIS, TCP/UDP, DNS, and network-throttling/P2P settings — never touching CPU/GPU power plans, timers, services, Windows shell, VBS/HVCI/Defender, MPO, or unsafe NIC core pinning. *(For full Windows 11 PC fine-tuning, debloat & NVIDIA Auto-OC, see our sister tool **[WinCS2Lab](https://winoptimusprime.github.io/WinCS2Lab/)**.)*
 
 ---
 
@@ -156,5 +156,5 @@ Auto-detects your active wired Ethernet adapter **regardless of adapter name or 
 ---
 
 <div align="center">
-  <sub>MIT License &middot; Sister project: <a href="https://github.com/WinOptimusPrime/WinCS2Lab">WinCS2Lab</a> (All-in-One Windows 11 CS2 FPS, Latency &amp; Smart NVIDIA Auto-OC Suite)</sub>
+  <sub>MIT License &middot; Sister project: <a href="https://winoptimusprime.github.io/WinCS2Lab/">WinCS2Lab</a> (All-in-One Windows 11 CS2 FPS, Latency &amp; Smart NVIDIA Auto-OC Suite)</sub>
 </div>
