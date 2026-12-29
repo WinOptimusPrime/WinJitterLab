@@ -4,7 +4,7 @@
 
 **Fix CS2 Jitter, Packet Loss &amp; Bufferbloat Without an SQM Router — 60Hz Live Telemetry Dashboard, Regional FACEIT/Valve Map &amp; Live Network Auditor**
 
-[![Version](https://img.shields.io/badge/version-v4.1-6366F1?style=flat-square)](https://github.com/WinOptimusPrime/WinJitterLab)
+[![Version](https://img.shields.io/badge/version-v4.2-6366F1?style=flat-square)](https://github.com/WinOptimusPrime/WinJitterLab)
 [![Platform](https://img.shields.io/badge/Windows_10%2F11-PowerShell_5.1%2B-18181B?style=flat-square&logo=windows11&logoColor=white)](https://github.com/WinOptimusPrime/WinJitterLab)
 [![Anti-Cheat](https://img.shields.io/badge/FACEIT_%7C_VAC_%7C_Vanguard-100%25_Safe-10B981?style=flat-square)](#safety--transparency)
 [![License](https://img.shields.io/badge/License-MIT-27272A?style=flat-square)](LICENSE)
@@ -45,9 +45,9 @@ Instead, it is designed for **enthusiasts looking for transparent telemetry and 
 | **`TX = 512` / `RX = 512` Ring Buffers** | **Small / Measurable** | Empirically verified U-curve sweet spot on Realtek RTL8125D with `LSOv2` off — avoids both NDIS software queue stalls (`TX=64`) and deep hardware queues (`TX=1024`). |
 | **Safe Win11 `BBRv2` + Kernel Pacing (`always`)** | **Moderate (under load)** | **Note:** CS2 uses **UDP**, not TCP. `BBRv2` does not change CS2 UDP directly — it prevents *background TCP traffic* (Steam updates, browser streams, cloud sync) from stuffing your ISP/router FIFO and spiking CS2 ping. Disables IPv4/IPv6 `loopbacklargemtu` first & runs 6 loopback tests with auto-rollback to CUBIC. |
 | **`UDP URO/USO`, `ms_pacer` & Update P2P Off** | **Low / Consistency** | Prevents OS-level UDP coalescing, removes unused QoS FIFO overhead, and stops background Windows Update P2P uploads mid-match. |
-| **`TcpAckFrequency`, `TCPNoDelay`, `AFD=1500`, `MMCSS`, `Timer`, `PowerThrottling`** | **Minimal / PC-Dependent** | Included as harmless edge-case fine-tuning for completeness (toggleable in **Customize**). CS2 uses UDP (`<1024 B` packets), so Nagle/AFD/MMCSS will **not** lower CS2 ping on their own — results are subtle and system-dependent. |
+| **`TcpAckFrequency`, `TCPNoDelay`, `AFD=1500`, `NetworkThrottlingIndex`** | **Minimal / PC-Dependent** | Purely network-related edge-case keys kept for completeness (toggleable in **Customize**). CS2 uses UDP (`<1024 B`), so Nagle/AFD won't lower CS2 ping on their own — results are subtle and system-dependent. |
 
-**What we deliberately NEVER touch:** VBS / HVCI / Secure Boot / Defender Real-Time Protection (anti-cheat safe), Windows 11 MPO, or unsafe hardcoded NIC CPU-core pinning (default MSI-X stays intact across all core counts & Intel Hybrid CPUs).
+**Strictly Network-Only Scope (Zero Non-Network OS Changes):** WinJitterLab ONLY modifies network adapter, NDIS, TCP/UDP, DNS, and network-throttling/P2P settings — never touching CPU/GPU power plans, timers, services, Windows shell, VBS/HVCI/Defender, MPO, or unsafe NIC core pinning. *(For full Windows 11 PC fine-tuning, debloat & NVIDIA Auto-OC, see our sister tool **[WinCS2Lab](https://github.com/WinOptimusPrime/WinCS2Lab)**.)*
 
 ---
 
@@ -108,10 +108,10 @@ After CS2's network telemetry update exposed live **`↓Jitter` / `↑Jitter`** 
 
 ---
 
-## Features Inside the v4.1 Obsidian Dashboard
+## Features Inside the v4.2 Obsidian Dashboard
 
 ### 1. Live 9-Point Network & Bufferbloat Auditor + Readiness Score
-- **Live `NET AUDIT` Readiness Badge (`0–100%`):** Locale-independent real-time audit (works across international Windows 10/11 installs) checking your NIC TX/RX buffers (`512/512`), offloads/EEE/IntMod, NIC power & High IRQ priority, `ms_pacer`/NDIS bindings, Safe `BBRv2` + `pacingprofile=always` + `loopbacklargemtu=disable`, UDP URO/USO, optional Cloudflare DNS & TCP NoDelay, OS fine-tuning keys (AFD/MMCSS/Timer/ASPM), and pre-change backup snapshot.
+- **Live `NET AUDIT` Readiness Badge (`0–100%`):** Locale-independent real-time audit checking **strictly network settings**: NIC TX/RX buffers (`512/512`), offloads/EEE/IntMod, NIC power & High IRQ priority, `ms_pacer`/NDIS bindings, Safe `BBRv2` + `pacingprofile=always` + `loopbacklargemtu=disable`, UDP URO/USO & TCP RSC, optional Cloudflare DNS & TCP NoDelay, Network Throttling / Update P2P / AFD, and pre-change backup snapshot.
 - **Color-Coded `[OK]` / `[TODO]` Checklist + Live Execution Log:** Click **`Live Network Audit`** (or the header `NET AUDIT` badge) to inspect every setting in real time and watch timestamped optimization/restore logs stream live — or run `.\WinJitterLab.ps1 -AuditOnly` in terminal.
 
 ### 2. Auto-Zoom Regional Map — Live FACEIT & Valve CS2 Relays
@@ -130,7 +130,7 @@ Before changing **anything**, WinJitterLab automatically scans and saves **every
 Auto-detects your active wired Ethernet adapter **regardless of adapter name or vendor** (**Realtek, Intel I219/I225/I226, Killer, Marvell/Aquantia, Broadcom**), then applies:
 - **Universal Low-Jitter NIC Profile:** Sets **both `Transmit Buffers = 512` and `Receive Buffers = 512`** (auto-snapped to your driver's valid step), disables `Interrupt Moderation`, `Flow Control`, `EEE / Advanced EEE / Green Ethernet / Gigabit Lite / Power Saving`, `LSOv2 (IPv4/IPv6)`, `RSC (IPv4/IPv6)`, `ARP/NS Offload`, `Wake-on-LAN`, OS NIC Power Management, dynamic `PnPCapabilities = 24` / `PowerDownPll = 0`, and sets NIC Interrupt Priority = **High** (`DevicePriority = 3`, keeping default MSI-X routing) while keeping Hardware Checksum Offloads (`Rx & Tx Enabled`).
 - **Smart Auto ISP-BNG Bypass:** If your Full Test detects a multi-gig NIC (`2.5G+`) hitting an over-provisioned ~1 Gbps ISP BNG with heavy download bloat, `1-Click Optimize` automatically locks `1.0 Gbps Full Duplex` too (safely leaving 2+ Gbps plans untouched, and fully reversible with **`Restore`**).
-- **Clean Network & OS Fine-Tuning Stack:** Disables unnecessary NDIS filters (`ms_pacer`, `ms_lldp`, `ms_lltdio`, `ms_rspndr`), optional **Cloudflare IPv4/IPv6 DNS (`1.1.1.1` / `1.0.0.1`)**, disables `UDP URO/USO`, `TCP RSC`, NetBIOS, legacy tunnels (`teredo`/`isatap`/`6to4`), Windows Update P2P (`DODownloadMode = 0`), and AC `PCIe ASPM` & `USB Suspend` — plus optional low/PC-dependent edge-case fine-tuning (`TcpAckFrequency`, `TCPNoDelay`, `AFD=1500`, `MMCSS`, `PowerThrottling`, `GlobalTimerResolutionRequests`), all toggleable in **`Customize (7/7)`** and reversible via **`Restore`**.
+- **Pure Network OS Stack (Zero Non-Network Bloat):** Disables unnecessary NDIS filters (`ms_pacer`, `ms_lldp`, `ms_lltdio`, `ms_rspndr`), optional **Cloudflare IPv4/IPv6 DNS (`1.1.1.1` / `1.0.0.1`)**, disables `UDP URO/USO`, `TCP RSC`, NetBIOS, legacy tunnels (`teredo`/`isatap`/`6to4`), Windows Update P2P (`DODownloadMode = 0`), and `NetworkThrottlingIndex = 0xFFFFFFFF` — plus optional low/PC-dependent network keys (`TcpAckFrequency`, `TCPNoDelay`, `AFD=1500`), all toggleable in **`Customize (7/7)`** and 100% reversible via **`Restore`**.
 - **Safe Windows 11 BBRv2 + Kernel TCP Pacing (`pacingprofile=always`):** Disables IPv4 & IPv6 `loopbacklargemtu` **first** (prevents Win11 24H2/25H2 Steam `steamwebhelper` crashes), runs 6 live `127.0.0.1` + `::1` stress tests, and **auto-rolls back to CUBIC** if any test fails.
 
 ---
