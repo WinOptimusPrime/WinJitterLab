@@ -1,0 +1,4 @@
+*.log
+*.json
+baseline_backup.json
+HOW_TO_PUBLISH.md
