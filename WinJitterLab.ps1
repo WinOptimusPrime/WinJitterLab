@@ -1,18 +1,18 @@
 <#
 .SYNOPSIS
-    WinJitterLab v4.0 - Fix CS2 Jitter, Packet Loss & Bufferbloat Without an SQM Router
+    WinJitterLab v4.3 - Fix CS2 Jitter, Packet Loss & Bufferbloat Without an SQM Router
     Run directly from PowerShell:
         irm https://raw.githubusercontent.com/WinOptimusPrime/WinJitterLab/main/WinJitterLab.ps1 | iex
 
 .DESCRIPTION
-    Single-file, zero-dependency, anti-cheat-safe Windows 10/11 60Hz telemetry dashboard & live network auditor:
+    Single-file, zero-dependency, anti-cheat-safe Windows 10/11 60Hz telemetry dashboard & strictly network-only optimizer:
       - Auto-Zoom Regional Route Map with 22 live-verified FACEIT & Valve CS2 relays,
         animated 60Hz packet arc, Haversine distance & fiber speed-of-light readout
       - Native C# async 3-Phase SpeedEngine (1. Unloaded -> 2. Download Load -> 3. Upload Load)
       - 60Hz interpolated Ping & Jitter waveform (5Hz rate-limit-safe ICMP) + Percentile Range Bars (Min/Med/P95)
       - Live 9-Point CS2 Network & Bufferbloat Auditor (locale-independent) + 0-100% Readiness Score
       - Network Quality Ratings (CS2 Gaming, Streaming, Voice/RTC) + Bloat Grade
-      - Modular 1-Click Optimize (CS2 Optimal) + Customize modal + exact pre-change Restore
+      - Modular 1-Click Optimize (CS2 Optimal, strictly network-only) + Customize modal + exact pre-change Restore
 
 .NOTES
     License: MIT
@@ -30,7 +30,7 @@ param(
 )
 
 $ErrorActionPreference = 'Continue'
-$script:Version    = '4.2.0'
+$script:Version    = '4.3.0'
 $script:DataDir    = Join-Path $env:USERPROFILE 'WinJitterLab'
 $script:BackupPath = Join-Path $script:DataDir 'original_machine_defaults.json'
 
@@ -205,7 +205,7 @@ public sealed class WjlSpeedEngine : IDisposable
 
 #endregion
 
-#region --- Core Helpers, Geo Distance & Cloudflare AIM Ratings ---
+#region --- Core Helpers, Geo Distance & Network Quality Ratings ---
 
 function Test-IsAdmin {
     $id = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -238,8 +238,8 @@ function Get-NicClassRegPath([string]$InterfaceGuid) {
 }
 
 function Get-PowerCfgAcIndex([string]$SubGroup, [string]$Setting) {
-    $q = (& powercfg.exe /query SCHEME_CURRENT $SubGroup $Setting 2>$null) -join "`n"
-    $m = [regex]::Match($q, 'Current AC Power Setting Index:\s*0x([0-9a-fA-F]+)')
+    $q = (& powercfg.exe /qh SCHEME_CURRENT $SubGroup $Setting 2>$null) -join "`n"
+    $m = [regex]::Match($q, ':\s*0x([0-9a-fA-F]{8})')
     if ($m.Success) { return [Convert]::ToInt32($m.Groups[1].Value, 16) }
     return $null
 }
@@ -353,6 +353,7 @@ function Save-BaselineOnce([string]$NicName) {
     $guid = if ($nic) { [string]$nic.InterfaceGuid } else { $null }
     $pnpId = if ($nic) { [string]$nic.PnPDeviceID } else { $null }
     $nicRegPath = Get-NicClassRegPath -InterfaceGuid $guid
+    $nicMsiPath = if ($pnpId) { "HKLM:\SYSTEM\CurrentControlSet\Enum\$pnpId\Device Parameters\Interrupt Management\MessageSignaledInterruptProperties" } else { $null }
     $nicAffPath = if ($pnpId) { "HKLM:\SYSTEM\CurrentControlSet\Enum\$pnpId\Device Parameters\Interrupt Management\Affinity Policy" } else { $null }
 
     $advProps = @{}
@@ -375,6 +376,7 @@ function Save-BaselineOnce([string]$NicName) {
     $usoMatch    = [regex]::Match($udpGl, 'Send Offload State\s*:\s*(\S+)')
 
     $nicClassProps = if ($nicRegPath -and (Test-Path $nicRegPath)) { Get-ItemProperty $nicRegPath -ErrorAction SilentlyContinue } else { $null }
+    $nicMsiProps   = if ($nicMsiPath -and (Test-Path $nicMsiPath)) { Get-ItemProperty $nicMsiPath -ErrorAction SilentlyContinue } else { $null }
     $nicAffProps   = if ($nicAffPath -and (Test-Path $nicAffPath)) { Get-ItemProperty $nicAffPath -ErrorAction SilentlyContinue } else { $null }
     $tcpIfPath     = if ($guid) { "HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\$guid" } else { $null }
     $tcpIfProps    = if ($tcpIfPath -and (Test-Path $tcpIfPath)) { Get-ItemProperty $tcpIfPath -ErrorAction SilentlyContinue } else { $null }
@@ -387,18 +389,13 @@ function Save-BaselineOnce([string]$NicName) {
     $afdProps    = if (Test-Path $afdPath) { Get-ItemProperty $afdPath -ErrorAction SilentlyContinue } else { $null }
     $mmcssPath   = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile'
     $mmcssProps  = if (Test-Path $mmcssPath) { Get-ItemProperty $mmcssPath -ErrorAction SilentlyContinue } else { $null }
-    $gamesPath   = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile\Tasks\Games'
-    $gamesProps  = if (Test-Path $gamesPath) { Get-ItemProperty $gamesPath -ErrorAction SilentlyContinue } else { $null }
     $doPath      = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization'
     $doProps     = if (Test-Path $doPath) { Get-ItemProperty $doPath -ErrorAction SilentlyContinue } else { $null }
-    $ptPath      = 'HKLM:\SYSTEM\CurrentControlSet\Control\Power\PowerThrottling'
-    $ptProps     = if (Test-Path $ptPath) { Get-ItemProperty $ptPath -ErrorAction SilentlyContinue } else { $null }
-    $kernPath    = 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\kernel'
-    $kernProps   = if (Test-Path $kernPath) { Get-ItemProperty $kernPath -ErrorAction SilentlyContinue } else { $null }
 
     $dnsStaticV4 = if ($tcpIfProps  -and $tcpIfProps.NameServer)  { ($tcpIfProps.NameServer  -split '[,\s]+' | Where-Object { $_ }) } else { @() }
     $dnsStaticV6 = if ($tcp6IfProps -and $tcp6IfProps.NameServer) { ($tcp6IfProps.NameServer -split '[,\s]+' | Where-Object { $_ }) } else { @() }
 
+    # Strictly network-only snapshot (never touches CPU, GPU, Timer, or Power Plan keys owned by OS / WinCS2Lab)
     $backup = [ordered]@{
         SavedAt                  = (Get-Date).ToString('o')
         NicName                  = $NicName
@@ -409,6 +406,7 @@ function Save-BaselineOnce([string]$NicName) {
         MsPacerEnabled           = if ($bindings.ContainsKey('ms_pacer')) { $bindings['ms_pacer'] } else { $true }
         PnPCapabilities          = if ($nicClassProps -and $null -ne $nicClassProps.PnPCapabilities) { $nicClassProps.PnPCapabilities } else { $null }
         PowerDownPll             = if ($nicClassProps -and $null -ne $nicClassProps.PowerDownPll)    { [string]$nicClassProps.PowerDownPll } else { $null }
+        NicMsiSupported          = if ($nicMsiProps   -and $null -ne $nicMsiProps.MSISupported)      { $nicMsiProps.MSISupported } else { $null }
         NicDevicePriority        = if ($nicAffProps   -and $null -ne $nicAffProps.DevicePriority)    { $nicAffProps.DevicePriority } else { $null }
         TcpAckFrequency          = if ($tcpIfProps    -and $null -ne $tcpIfProps.TcpAckFrequency)    { $tcpIfProps.TcpAckFrequency } else { $null }
         TCPNoDelay               = if ($tcpIfProps    -and $null -ne $tcpIfProps.TCPNoDelay)         { $tcpIfProps.TCPNoDelay } else { $null }
@@ -427,16 +425,7 @@ function Save-BaselineOnce([string]$NicName) {
         AfdFastSend              = if ($afdProps   -and $null -ne $afdProps.FastSendDatagramThreshold) { $afdProps.FastSendDatagramThreshold } else { $null }
         AfdFastCopy              = if ($afdProps   -and $null -ne $afdProps.FastCopyReceiveThreshold)  { $afdProps.FastCopyReceiveThreshold } else { $null }
         MmcssNetThrottle         = if ($mmcssProps -and $null -ne $mmcssProps.NetworkThrottlingIndex)  { $mmcssProps.NetworkThrottlingIndex } else { $null }
-        MmcssSysResp             = if ($mmcssProps -and $null -ne $mmcssProps.SystemResponsiveness)    { $mmcssProps.SystemResponsiveness } else { $null }
-        GamesGpuPri              = if ($gamesProps -and $null -ne $gamesProps.'GPU Priority')          { $gamesProps.'GPU Priority' } else { $null }
-        GamesPri                 = if ($gamesProps -and $null -ne $gamesProps.Priority)                { $gamesProps.Priority } else { $null }
-        GamesSchedCat            = if ($gamesProps -and $null -ne $gamesProps.'Scheduling Category')   { $gamesProps.'Scheduling Category' } else { $null }
-        GamesSfioPri             = if ($gamesProps -and $null -ne $gamesProps.'SFIO Priority')         { $gamesProps.'SFIO Priority' } else { $null }
         DoDownloadMode           = if ($doProps    -and $null -ne $doProps.DODownloadMode)             { $doProps.DODownloadMode } else { $null }
-        PowerThrottlingOff       = if ($ptProps    -and $null -ne $ptProps.PowerThrottlingOff)         { $ptProps.PowerThrottlingOff } else { $null }
-        GlobalTimerRes           = if ($kernProps  -and $null -ne $kernProps.GlobalTimerResolutionRequests) { $kernProps.GlobalTimerResolutionRequests } else { $null }
-        PcieAspmAc               = Get-PowerCfgAcIndex -SubGroup 'SUB_PCIEXPRESS' -Setting 'ASPM'
-        UsbSuspendAc             = Get-PowerCfgAcIndex -SubGroup '2a737441-1930-4402-8d77-b2bebba308a3' -Setting '48e6b7a6-50f5-4782-a5d4-53bb8f07e226'
     }
     $backup | ConvertTo-Json -Depth 5 | Set-Content -Path $script:BackupPath -Encoding UTF8
     return "Saved original machine defaults to $script:BackupPath"
@@ -474,7 +463,7 @@ function Get-NetworkAuditSnapshot {
     $disRx = 'disabled|deaktiviert|d.sactiv|deshabilitado|uitgeschakeld|wy.{1,2}czony|desativado|disabilitato|off'
 
     $txVal = $null; $rxVal = $null; $badOffloads = 0; $chkMissing = 0; $hasNic = ($null -ne $nic)
-    $nicRegOk = $false; $irqPriOk = $false; $pacerOff = $true; $extraBindOff = $true
+    $nicRegOk = $false; $nicMsiOk = $true; $irqPriOk = $false; $pacerOff = $true; $extraBindOff = $true
     $noDelayOk = $false; $dnsCfOk = $false; $linkStr = 'No Active Wired NIC'
 
     if ($nic) {
@@ -500,6 +489,11 @@ function Get-NetworkAuditSnapshot {
             $nicRegOk = ($nr.PnPCapabilities -eq 24)
         }
         if ($nic.PnPDeviceID) {
+            $msiPath = "HKLM:\SYSTEM\CurrentControlSet\Enum\$($nic.PnPDeviceID)\Device Parameters\Interrupt Management\MessageSignaledInterruptProperties"
+            if (Test-Path $msiPath) {
+                $mp = Get-ItemProperty -Path $msiPath -Name 'MSISupported' -ErrorAction SilentlyContinue
+                $nicMsiOk = ($null -ne $mp -and $mp.MSISupported -eq 1)
+            }
             $affPath = "HKLM:\SYSTEM\CurrentControlSet\Enum\$($nic.PnPDeviceID)\Device Parameters\Interrupt Management\Affinity Policy"
             if (Test-Path $affPath) {
                 $ap = Get-ItemProperty -Path $affPath -ErrorAction SilentlyContinue
@@ -524,7 +518,7 @@ function Get-NetworkAuditSnapshot {
     $cong = if ($inet) { [string]$inet.CongestionProvider } else { 'Unknown' }
     $tcpGlob = (netsh int tcp show global 2>$null) -join "`n"
     $pacingAlways = ($tcpGlob -match 'Pacing\s+Profile\s*:\s*always')
-    $rscOff = ($tcpGlob -match "Receive-Side Coalescing State\s*:\s*($disRx)" -or ($tcpGlob -match 'Coalescing.*:\s*disabled'))
+    $rscOff = ($tcpGlob -match "Receive\s+Segment\s+Coalescing\s+State\s*:\s*($disRx)" -or ($tcpGlob -match "Coalescing.*:\s*($disRx)"))
     $udpLines = @(netsh int udp show global 2>$null | Where-Object { $_ -match ':' })
     $uroOff = ($udpLines.Count -ge 1 -and ($udpLines[0] -match $disRx))
     $usoOff = ($udpLines.Count -ge 2 -and ($udpLines[1] -match $disRx))
@@ -542,7 +536,7 @@ function Get-NetworkAuditSnapshot {
 
     $bufOk    = ($hasNic -and ($txVal -eq '512' -or $null -eq $txVal) -and ($rxVal -eq '512' -or $null -eq $rxVal))
     $offOk    = ($hasNic -and $badOffloads -eq 0 -and $chkMissing -eq 0)
-    $pwrIrqOk = ($hasNic -and $nicRegOk -and $irqPriOk)
+    $pwrIrqOk = ($hasNic -and $nicRegOk -and $nicMsiOk -and $irqPriOk)
     $ndisOk   = ($hasNic -and $pacerOff -and $extraBindOff)
     $bbrOk    = ($cong -eq 'BBR2' -and $pacingAlways -and $lbSafe)
     $udpOk    = ($uroOff -and $usoOff -and $rscOff)
@@ -553,7 +547,7 @@ function Get-NetworkAuditSnapshot {
     $checklist = @(
         [PSCustomObject]@{ Category = 'NIC TX & RX Ring Buffers';       Ok = $bufOk;    Detail = "TX=$(if($txVal){$txVal}else{'N/A'}) | RX=$(if($rxVal){$rxVal}else{'N/A'}) (Target: 512 / 512)" },
         [PSCustomObject]@{ Category = 'NIC Offloads, EEE & IntMod Off'; Ok = $offOk;    Detail = "Coalescing/EEE props active: $badOffloads | Missing HW Checksums: $chkMissing" },
-        [PSCustomObject]@{ Category = 'NIC Power & High IRQ Priority';  Ok = $pwrIrqOk; Detail = "PnPCapabilities=24:$nicRegOk | DevicePriority=High:$irqPriOk" },
+        [PSCustomObject]@{ Category = 'NIC Power, MSI & High IRQ';      Ok = $pwrIrqOk; Detail = "PnPCapabilities=24:$nicRegOk | MSI:$nicMsiOk | DevicePriority=High:$irqPriOk" },
         [PSCustomObject]@{ Category = 'NDIS Filters (ms_pacer Off)';    Ok = $ndisOk;   Detail = "ms_pacer Off:$pacerOff | LLDP/LLTD/Rspndr Off:$extraBindOff" },
         [PSCustomObject]@{ Category = 'Safe Win11 BBRv2 (Bg TCP)';      Ok = $bbrOk;    Detail = "TCP:$cong | Pacing=always:$pacingAlways | LoopbackMTU Safe:$lbSafe" },
         [PSCustomObject]@{ Category = 'UDP URO/USO & TCP RSC Off';      Ok = $udpOk;    Detail = "UDP URO Off:$uroOff | USO Off:$usoOff | TCP RSC Off:$rscOff" },
@@ -651,7 +645,7 @@ function Invoke-OneClickOptimizeAction(
 
     $guid = [string]$nic.InterfaceGuid
     if ($opt.NicPowerIrq) {
-        Write-AppLog "Disabling NIC power management & setting High Interrupt Priority (MSI-X kept)..." $LogQueue
+        Write-AppLog "Disabling NIC power management, verifying PCI MSI Mode & setting High Interrupt Priority..." $LogQueue
         Disable-NetAdapterPowerManagement -Name $nic.Name -NoRestart -ErrorAction SilentlyContinue
         $nicRegPath = Get-NicClassRegPath -InterfaceGuid $guid
         if ($nicRegPath -and (Test-Path $nicRegPath)) {
@@ -659,6 +653,10 @@ function Invoke-OneClickOptimizeAction(
             if (Get-ItemProperty -Path $nicRegPath -Name 'PowerDownPll' -ErrorAction SilentlyContinue) { Set-ItemProperty -Path $nicRegPath -Name 'PowerDownPll' -Value '0' -ErrorAction SilentlyContinue }
         }
         if ($nic.PnPDeviceID) {
+            $nicMsiPath = "HKLM:\SYSTEM\CurrentControlSet\Enum\$($nic.PnPDeviceID)\Device Parameters\Interrupt Management\MessageSignaledInterruptProperties"
+            if (Test-Path $nicMsiPath) {
+                Set-ItemProperty -Path $nicMsiPath -Name 'MSISupported' -Value 1 -Type DWord -ErrorAction SilentlyContinue
+            }
             $nicAffPath = "HKLM:\SYSTEM\CurrentControlSet\Enum\$($nic.PnPDeviceID)\Device Parameters\Interrupt Management\Affinity Policy"
             if (-not (Test-Path $nicAffPath)) { New-Item -Path $nicAffPath -Force -ErrorAction SilentlyContinue | Out-Null }
             Set-ItemProperty -Path $nicAffPath -Name 'DevicePriority' -Value 3 -Type DWord -ErrorAction SilentlyContinue
@@ -798,6 +796,11 @@ function Invoke-RestoreSavedDefaultsAction([object]$LogQueue = $null) {
         if ($null -ne $bak.PowerDownPll) { Set-ItemProperty -Path $nicRegPath -Name 'PowerDownPll' -Value ([string]$bak.PowerDownPll) -ErrorAction SilentlyContinue }
     }
     if ($bak.PnPDeviceID) {
+        $nicMsiPath = "HKLM:\SYSTEM\CurrentControlSet\Enum\$($bak.PnPDeviceID)\Device Parameters\Interrupt Management\MessageSignaledInterruptProperties"
+        if ((Test-Path $nicMsiPath) -and ($bak.PSObject.Properties.Name -contains 'NicMsiSupported')) {
+            if ($null -eq $bak.NicMsiSupported) { Remove-ItemProperty -Path $nicMsiPath -Name 'MSISupported' -ErrorAction SilentlyContinue }
+            else { Set-ItemProperty -Path $nicMsiPath -Name 'MSISupported' -Value ([int]$bak.NicMsiSupported) -Type DWord -ErrorAction SilentlyContinue }
+        }
         $nicAffPath = "HKLM:\SYSTEM\CurrentControlSet\Enum\$($bak.PnPDeviceID)\Device Parameters\Interrupt Management\Affinity Policy"
         if (Test-Path $nicAffPath) {
             if ($null -eq $bak.NicDevicePriority) { Remove-ItemProperty -Path $nicAffPath -Name 'DevicePriority' -ErrorAction SilentlyContinue }
@@ -831,34 +834,15 @@ function Invoke-RestoreSavedDefaultsAction([object]$LogQueue = $null) {
     if ($null -eq $bak.AfdFastCopy) { Remove-ItemProperty -Path $afdPath -Name 'FastCopyReceiveThreshold' -ErrorAction SilentlyContinue }
     else { Set-ItemProperty -Path $afdPath -Name 'FastCopyReceiveThreshold' -Value ([int]$bak.AfdFastCopy) -Type DWord -ErrorAction SilentlyContinue }
 
+    # Strictly network-only restore (never overwrites CPU/GPU/Timer/PowerPlan keys owned by OS or WinCS2Lab)
     $mmcssPath = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile'
     if (Test-Path $mmcssPath) {
         if ($null -ne $bak.MmcssNetThrottle) { Set-ItemProperty -Path $mmcssPath -Name 'NetworkThrottlingIndex' -Value ([uint32]$bak.MmcssNetThrottle) -Type DWord -ErrorAction SilentlyContinue }
-        if ($null -ne $bak.MmcssSysResp)     { Set-ItemProperty -Path $mmcssPath -Name 'SystemResponsiveness'   -Value ([int]$bak.MmcssSysResp) -Type DWord -ErrorAction SilentlyContinue }
-    }
-    $gamesPath = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile\Tasks\Games'
-    if (Test-Path $gamesPath) {
-        if ($null -ne $bak.GamesGpuPri)   { Set-ItemProperty -Path $gamesPath -Name 'GPU Priority'        -Value ([int]$bak.GamesGpuPri)      -Type DWord  -ErrorAction SilentlyContinue }
-        if ($null -ne $bak.GamesPri)      { Set-ItemProperty -Path $gamesPath -Name 'Priority'            -Value ([int]$bak.GamesPri)         -Type DWord  -ErrorAction SilentlyContinue }
-        if ($null -ne $bak.GamesSchedCat) { Set-ItemProperty -Path $gamesPath -Name 'Scheduling Category' -Value ([string]$bak.GamesSchedCat) -Type String -ErrorAction SilentlyContinue }
-        if ($null -ne $bak.GamesSfioPri)  { Set-ItemProperty -Path $gamesPath -Name 'SFIO Priority'       -Value ([string]$bak.GamesSfioPri)  -Type String -ErrorAction SilentlyContinue }
     }
 
     $doPath = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization'
     if ($null -eq $bak.DoDownloadMode) { Remove-ItemProperty -Path $doPath -Name 'DODownloadMode' -ErrorAction SilentlyContinue }
     else { Set-ItemProperty -Path $doPath -Name 'DODownloadMode' -Value ([int]$bak.DoDownloadMode) -Type DWord -ErrorAction SilentlyContinue }
-
-    $ptPath = 'HKLM:\SYSTEM\CurrentControlSet\Control\Power\PowerThrottling'
-    if ($null -eq $bak.PowerThrottlingOff) { Remove-ItemProperty -Path $ptPath -Name 'PowerThrottlingOff' -ErrorAction SilentlyContinue }
-    else { Set-ItemProperty -Path $ptPath -Name 'PowerThrottlingOff' -Value ([int]$bak.PowerThrottlingOff) -Type DWord -ErrorAction SilentlyContinue }
-
-    $kernPath = 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\kernel'
-    if ($null -eq $bak.GlobalTimerRes) { Remove-ItemProperty -Path $kernPath -Name 'GlobalTimerResolutionRequests' -ErrorAction SilentlyContinue }
-    else { Set-ItemProperty -Path $kernPath -Name 'GlobalTimerResolutionRequests' -Value ([int]$bak.GlobalTimerRes) -Type DWord -ErrorAction SilentlyContinue }
-
-    if ($null -ne $bak.PcieAspmAc)   { & powercfg.exe /setacvalueindex SCHEME_CURRENT SUB_PCIEXPRESS ASPM ([int]$bak.PcieAspmAc) 2>$null }
-    if ($null -ne $bak.UsbSuspendAc) { & powercfg.exe /setacvalueindex SCHEME_CURRENT 2a737441-1930-4402-8d77-b2bebba308a3 48e6b7a6-50f5-4782-a5d4-53bb8f07e226 ([int]$bak.UsbSuspendAc) 2>$null }
-    & powercfg.exe /setactive SCHEME_CURRENT 2>$null
 
     if ($bak.Bindings) {
         foreach ($bp in $bak.Bindings.PSObject.Properties) {
@@ -891,7 +875,7 @@ function Invoke-RestoreSavedDefaultsAction([object]$LogQueue = $null) {
 $script:WpfXaml = @"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="WinJitterLab v4.2 - CS2 &amp; FACEIT Bufferbloat Telemetry, Regional Map &amp; Network-Only Optimizer"
+        Title="WinJitterLab v4.3 - CS2 &amp; FACEIT Bufferbloat Telemetry, Regional Map &amp; Network-Only Optimizer"
         Width="1220" Height="800" MinWidth="1020" MinHeight="680"
         WindowStartupLocation="CenterScreen"
         Background="#09090B" Foreground="#F4F4F5" FontFamily="Segoe UI">
@@ -981,7 +965,7 @@ $script:WpfXaml = @"
                 <StackPanel Grid.Column="0" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <TextBlock Text="WinJitterLab" FontSize="21" FontWeight="Bold" Foreground="#F4F4F5"/>
-                        <TextBlock Text=" v4.2" FontSize="12" Foreground="#818CF8" FontWeight="SemiBold" VerticalAlignment="Bottom" Margin="5,0,10,3"/>
+                        <TextBlock Text=" v4.3" FontSize="12" Foreground="#818CF8" FontWeight="SemiBold" VerticalAlignment="Bottom" Margin="5,0,10,3"/>
                         <Border x:Name="AdminBadge" Background="#18181B" BorderBrush="#27272A" BorderThickness="1" CornerRadius="6" Padding="8,2" Margin="0,0,6,0" VerticalAlignment="Center">
                             <TextBlock x:Name="AdminBadgeText" Text="CHECKING..." FontSize="10.5" FontWeight="Bold" Foreground="#A1A1AA"/>
                         </Border>
@@ -1777,7 +1761,7 @@ function Start-WinJitterLabGui {
         $S.Footer       = "Ready! Mapped $($ranked.Count) FACEIT & Valve CS2 relays. Closest: $($S.TargetName)."
     }
 
-    # --- Full 3-Phase Speedtest + Bufferbloat + Cloudflare AIM Worker (Bug-Free List Passing) ---
+    # --- Full 3-Phase Speedtest + Bufferbloat + Quality Ratings Worker ---
     $fullTestBlock = {
         param($S)
         $S.Running  = $true; $S.Mode = 'FULL'; $S.Cancel = $false; $S.RunCount = 0
@@ -2735,7 +2719,7 @@ function Start-WinJitterLabGui {
     $win.Add_Closing({ $state.Cancel = $true; $timer.Stop() })
 
     if ($TestGuiLoad) {
-        Write-Host "WPF v4.2 Full Init (Obsidian/Zinc UI + Pure Network-Only Optimizer + Live 9-Point Network Auditor + 60Hz Interpolated Waveform): PASS!"
+        Write-Host "WPF v4.3 Full Init (Obsidian/Zinc UI + Pure Network-Only Optimizer + Live 9-Point Network Auditor + 60Hz Interpolated Waveform): PASS!"
         $win.Close()
         return
     }
@@ -2752,9 +2736,9 @@ function Start-WinJitterLabGui {
 #region --- Engine Self-Test & CLI Entrypoint ---
 
 if ($TestEngine) {
-    Write-Host "=== Testing WinJitterLab v4.0 Native C# Engine + Haversine Geo + Quality Ratings ==="
-    $km = [Math]::Round((Get-HaversineKm 53.20 5.80 50.11 8.68), 0)
-    Write-Host "  Geo Haversine Check (NL -> FRA): $km km (fiber floor ~$([Math]::Round(($km*2)/200,1)) ms)"
+    Write-Host "=== Testing WinJitterLab v4.3 Native C# Engine + Haversine Geo + Quality Ratings ==="
+    $km = [Math]::Round((Get-HaversineKm 52.37 4.90 50.11 8.68), 0)
+    Write-Host "  Geo Haversine Check (AMS -> FRA): $km km (fiber floor ~$([Math]::Round(($km*2)/200,1)) ms)"
     $eng = New-Object WjlSpeedEngine
     $eng.StartDownload(6); Start-Sleep -Seconds 3; $dlB = $eng.TotalBytes; $eng.Stop()
     $dlMbps = [Math]::Round(($dlB * 8.0) / 3000000.0, 1)
