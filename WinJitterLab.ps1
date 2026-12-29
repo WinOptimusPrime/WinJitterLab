@@ -430,7 +430,9 @@ function Save-BaselineOnce([string]$NicName) {
         DoDownloadMode           = if ($doProps    -and $null -ne $doProps.DODownloadMode)             { $doProps.DODownloadMode } else { $null }
     }
     $backup | ConvertTo-Json -Depth 5 | Set-Content -Path $script:BackupPath -Encoding UTF8
-    return "Saved original machine defaults to $script:BackupPath"
+    # Lock as Read-Only so repeated Optimize/Restore cycles can NEVER overwrite the user's true pre-tool defaults
+    try { [System.IO.File]::SetAttributes($script:BackupPath, [System.IO.FileAttributes]::ReadOnly) } catch {}
+    return "Locked immutable original machine defaults at $script:BackupPath (never overwritten)"
 }
 
 function Resolve-NicEnumValue($Prop, [string]$DisplayPattern, [string]$FallbackRegVal = $null) {
@@ -2878,7 +2880,7 @@ function Start-WinJitterLabGui {
         return
     }
 
-    try { $initNic = Get-ActiveEthernetAdapter; if ($initNic -and -not (Test-Path $script:BackupPath)) { $null = Save-BaselineOnce -NicName $initNic.Name } } catch {}
+    try { if (Test-IsAdmin) { $initNic = Get-ActiveEthernetAdapter; if ($initNic -and -not (Test-Path $script:BackupPath)) { $null = Save-BaselineOnce -NicName $initNic.Name } } } catch {}
     $null = & $startBgTask $scanServersBlock @($state)
     & $triggerAudit
     $timer.Start()
