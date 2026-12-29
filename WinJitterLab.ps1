@@ -29,7 +29,7 @@ param(
 )
 
 $ErrorActionPreference = 'Continue'
-$script:Version    = '3.0.1'
+$script:Version    = '3.1.0'
 $script:DataDir    = Join-Path $env:USERPROFILE 'WinJitterLab'
 $script:BackupPath = Join-Path $script:DataDir 'original_machine_defaults.json'
 
@@ -734,7 +734,7 @@ function Invoke-RestoreSavedDefaultsAction {
 $script:WpfXaml = @"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="WinJitterLab v3.0.1 - Tactical CS2 Telemetry, Live World Map &amp; Bufferbloat Lab"
+        Title="WinJitterLab v3.1 - Tactical CS2 Telemetry, Regional Route Map &amp; Bufferbloat Lab"
         Width="1120" Height="740" MinWidth="940" MinHeight="640"
         WindowStartupLocation="CenterScreen"
         Foreground="#F8FAFC" FontFamily="Segoe UI">
@@ -857,7 +857,7 @@ $script:WpfXaml = @"
                 <StackPanel Grid.Column="0" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <TextBlock Text="WinJitterLab" FontSize="20" FontWeight="Bold" Foreground="#38BDF8"/>
-                        <TextBlock Text=" v3.0.1" FontSize="12" Foreground="#64748B" VerticalAlignment="Bottom" Margin="4,0,10,2"/>
+                        <TextBlock Text=" v3.1" FontSize="12" Foreground="#64748B" VerticalAlignment="Bottom" Margin="4,0,10,2"/>
                         <Border x:Name="AdminBadge" Background="#1E293B" CornerRadius="6" Padding="7,2" VerticalAlignment="Center">
                             <TextBlock x:Name="AdminBadgeText" Text="CHECKING..." FontSize="10" FontWeight="Bold" Foreground="#94A3B8"/>
                         </Border>
@@ -1105,8 +1105,9 @@ $script:WpfXaml = @"
 
                     <!-- Map Header -->
                     <DockPanel Grid.Row="0" Margin="0,0,0,5">
-                        <TextBlock Text="GLOBAL RELAY ROUTE MAP" FontSize="10" FontWeight="Bold" Foreground="#94A3B8" VerticalAlignment="Center"/>
-                        <TextBlock x:Name="TxtMapHud" Text="Locating..." FontSize="10" Foreground="#38BDF8" FontFamily="Consolas" HorizontalAlignment="Right"/>
+                        <TextBlock Text="REGIONAL ROUTE MAP" FontSize="10" FontWeight="Bold" Foreground="#94A3B8" VerticalAlignment="Center"/>
+                        <Button x:Name="BtnMapZoom" Content="World" Style="{StaticResource ActionBtn}" Padding="7,2" FontSize="9.5" DockPanel.Dock="Right" Margin="6,0,0,0" ToolTip="Toggle zoomed Regional view vs Full World map"/>
+                        <TextBlock x:Name="TxtMapHud" Text="Locating..." FontSize="9.5" Foreground="#38BDF8" FontFamily="Consolas" HorizontalAlignment="Right" VerticalAlignment="Center"/>
                     </DockPanel>
 
                     <!-- Vector World Map Canvas -->
@@ -1196,7 +1197,7 @@ function Start-WinJitterLabGui {
         'Step1Box','TxtStep1','Step2Box','TxtStep2','Step3Box','TxtStep3',
         'ChartCanvas','TxtChartScale','DistCanvas','TxtDistLegend',
         'LblHop1','TxtHop1','LblHop2','TxtHop2','LblHop3','TxtHop3','TxtVerdict',
-        'MapCanvas','TxtMapHud','BtnScanServers','LstServers','TxtCustomIp','BtnUseCustom',
+        'MapCanvas','TxtMapHud','BtnMapZoom','BtnScanServers','LstServers','TxtCustomIp','BtnUseCustom',
         'BtnFullTest','ChkLoopTest','BtnLiveMon','BtnOneClick','BtnRevert','TxtFooterLog'
     )) {
         $ctl[$name] = $win.FindName($name)
@@ -1239,6 +1240,7 @@ function Start-WinJitterLabGui {
         TargetCode    = 'EDGE'
         ServersReady  = $false
         ServersList   = @()
+        MapMode       = 'REGION'
         MapDirty      = $true
         DlMbps        = 0.0
         UlMbps        = 0.0
@@ -1657,6 +1659,11 @@ function Start-WinJitterLabGui {
     }
 
     # --- Wire Buttons ---
+    $ctl.BtnMapZoom.Add_Click({
+        if ($state.MapMode -eq 'REGION') { $state.MapMode = 'WORLD'; $ctl.BtnMapZoom.Content = 'Region' }
+        else { $state.MapMode = 'REGION'; $ctl.BtnMapZoom.Content = 'World' }
+        $state.MapDirty = $true
+    })
     $ctl.BtnScanServers.Add_Click({ if ($state.Running) { return }; $state.ServersReady = $false; $null = & $startBgTask $scanServersBlock @($state) })
     $ctl.LstServers.Add_SelectionChanged({
         $idx = $ctl.LstServers.SelectedIndex
@@ -1727,7 +1734,7 @@ function Start-WinJitterLabGui {
     $jitDot   = New-Object Windows.Shapes.Ellipse;  $jitDot.Width  = 5.5; $jitDot.Height = 5.5; $jitDot.Fill = $brushConv.ConvertFrom('#FB923C'); $jitDot.Visibility = 'Collapsed'
     foreach ($el in @($pingArea,$jitArea,$jitLine,$pingLine,$jitDot,$pingDot)) { [void]$canvas.Children.Add($el) }
 
-    # --- Tactical Vector World Map Geometry (Low-Poly Equirectangular Lon/Lat Continents) ---
+    # --- Tactical Vector Map Geometry (Detailed Europe + Global Continents) ---
     $worldContinents = @(
         # North America
         @(@(-168,66),@(-140,70),@(-105,68),@(-82,62),@(-60,52),@(-65,44),@(-75,35),@(-81,25),@(-90,29),@(-97,26),@(-87,16),@(-79,9),@(-85,10),@(-105,20),@(-117,32),@(-125,48),@(-138,59),@(-160,58)),
@@ -1735,14 +1742,20 @@ function Start-WinJitterLabGui {
         @(@(-52,60),@(-42,60),@(-22,70),@(-20,81),@(-48,82),@(-60,76)),
         # South America
         @(@(-78,9),@(-62,10),@(-50,1),@(-35,-6),@(-39,-18),@(-48,-28),@(-58,-38),@(-67,-54),@(-74,-48),@(-71,-30),@(-71,-18),@(-81,-5)),
-        # Europe
-        @(@(-10,36),@(-9,43),@(0,44),@(-4,48),@(2,51),@(8,54),@(5,61),@(16,69),@(30,70),@(42,66),@(50,55),@(40,46),@(29,41),@(22,37),@(14,40),@(7,44)),
-        # UK / Ireland
-        @(@(-6,50),@(1,51),@(-2,58),@(-7,56)),
+        # Mainland Europe (higher detail for zoomed regional Europe view)
+        @(@(-9,37),@(-9,43),@(-2,43),@(-5,48),@(2,51),@(4.5,52.5),@(7,53.5),@(9,54.5),@(8.5,57),@(10.5,57.5),@(12,55.5),@(14,54),@(19,54.5),@(21,56),@(24,59.5),@(28,60),@(32,69),@(44,67),@(50,55),@(40,47),@(30,46),@(28,41),@(24,37),@(20,39),@(18,41),@(14,45),@(12,44),@(16,40),@(15,38),@(12,41),@(8,44),@(3,43),@(0,39),@(-5,36)),
+        # Scandinavia (Norway / Sweden / Finland)
+        @(@(5,59),@(5,62),@(11,65),@(16,69),@(25,71),@(31,70),@(29,65),@(22,60),@(19,60),@(16,56),@(12,56),@(11,59),@(8,58)),
+        # Great Britain
+        @(@(-5.5,50),@(1.5,51),@(1.7,52.8),@(-0.5,54.5),@(-2,57.8),@(-5,58.5),@(-5.5,55.5),@(-3,53.3),@(-5,51.6)),
+        # Ireland
+        @(@(-10,51.5),@(-6.2,52.2),@(-5.8,54.5),@(-8.5,55.2),@(-10.2,53.5)),
+        # Iceland
+        @(@(-24,64),@(-14,64.5),@(-14,66.2),@(-23,66)),
         # Africa
         @(@(-17,15),@(-6,36),@(10,37),@(25,32),@(33,31),@(43,12),@(51,11),@(41,-2),@(40,-15),@(33,-26),@(20,-35),@(15,-24),@(11,-6),@(9,4),@(-8,5),@(-16,11)),
         # Asia
-        @(@(42,66),@(68,72),@(105,74),@(140,71),@(172,66),@(162,55),@(142,52),@(132,42),@(122,38),@(121,30),@(114,22),@(108,16),@(103,2),@(98,16),@(90,22),@(80,8),@(72,21),@(66,25),@(56,26),@(48,30),@(36,36),@(40,46)),
+        @(@(44,67),@(68,72),@(105,74),@(140,71),@(172,66),@(162,55),@(142,52),@(132,42),@(122,38),@(121,30),@(114,22),@(108,16),@(103,2),@(98,16),@(90,22),@(80,8),@(72,21),@(66,25),@(56,26),@(48,30),@(36,36),@(40,47)),
         # Japan
         @(@(130,32),@(140,36),@(145,44),@(140,42),@(135,35)),
         # Indonesia / SE Islands
@@ -1763,49 +1776,95 @@ function Start-WinJitterLabGui {
         $mapCanvas.Children.Clear()
         $script:mapArcPoints = @()
 
-        # Projection helper: equirectangular focused cleanly (-175..180 lon, -58..78 lat)
+        # Auto-determine regional bounding box around user's continent (or full world if requested / cross-continent target)
+        $minLon = -175.0; $maxLon = 180.0; $minLat = -58.0; $maxLat = 78.0
+        $isZoomed = $false
+        if ($state.MapMode -eq 'REGION') {
+            $uLat = [double]$state.UserLat; $uLon = [double]$state.UserLon
+            if ($uLon -ge -15 -and $uLon -le 45 -and $uLat -ge 33 -and $uLat -le 72) {
+                # Europe Zoom
+                $minLon = -12.0; $maxLon = 32.0; $minLat = 36.0; $maxLat = 64.0; $isZoomed = $true
+            } elseif ($uLon -ge -135 -and $uLon -le -55 -and $uLat -ge 20 -and $uLat -le 60) {
+                # North America Zoom
+                $minLon = -130.0; $maxLon = -62.0; $minLat = 22.0; $maxLat = 55.0; $isZoomed = $true
+            } elseif ($uLon -ge 65 -and $uLon -le 160 -and $uLat -ge -45 -and $uLat -le 55) {
+                # Asia-Pacific Zoom
+                $minLon = 70.0; $maxLon = 155.0; $minLat = -40.0; $maxLat = 50.0; $isZoomed = $true
+            } else {
+                # Generic local +/-28 deg zoom around user
+                $minLon = [Math]::Max(-175.0, $uLon - 28.0); $maxLon = [Math]::Min(180.0, $uLon + 28.0)
+                $minLat = [Math]::Max(-58.0,  $uLat - 18.0); $maxLat = [Math]::Min(78.0,  $uLat + 18.0)
+                $isZoomed = $true
+            }
+            # If user explicitly clicked a server outside their region (e.g., NA/Asia from Europe), auto-expand to World so arc fits!
+            if ($isZoomed -and ($state.TargetLon -lt $minLon -or $state.TargetLon -gt $maxLon -or $state.TargetLat -lt $minLat -or $state.TargetLat -gt $maxLat)) {
+                $minLon = -175.0; $maxLon = 180.0; $minLat = -58.0; $maxLat = 78.0; $isZoomed = $false
+            }
+        }
+
+        $lonSpan = [Math]::Max(1.0, $maxLon - $minLon)
+        $latSpan = [Math]::Max(1.0, $maxLat - $minLat)
+
         $proj = {
             param([double]$Lat, [double]$Lon)
-            $px = (($Lon + 175.0) / 355.0) * $mw
-            $py = ((78.0 - $Lat) / 136.0) * $mh
+            $px = (($Lon - $minLon) / $lonSpan) * $mw
+            $py = (($maxLat - $Lat) / $latSpan) * $mh
             return (New-Object Windows.Point($px, $py))
         }
 
         # Subtle lat/lon tactical grid
-        foreach ($latG in @(-30, 0, 30, 60)) {
-            $p1 = & $proj $latG -175; $p2 = & $proj $latG 180
+        $latStep = if ($isZoomed) { 10 } else { 30 }
+        $lonStep = if ($isZoomed) { 10 } else { 60 }
+        for ($latG = [int]([Math]::Ceiling($minLat / $latStep) * $latStep); $latG -le $maxLat; $latG += $latStep) {
+            $p1 = & $proj $latG $minLon; $p2 = & $proj $latG $maxLon
             $gl = New-Object Windows.Shapes.Line; $gl.X1 = $p1.X; $gl.Y1 = $p1.Y; $gl.X2 = $p2.X; $gl.Y2 = $p2.Y
             $gl.Stroke = $brushConv.ConvertFrom('#111E38'); $gl.StrokeThickness = 0.8
             [void]$mapCanvas.Children.Add($gl)
         }
-        foreach ($lonG in @(-120, -60, 0, 60, 120)) {
-            $p1 = & $proj 78 $lonG; $p2 = & $proj -58 $lonG
+        for ($lonG = [int]([Math]::Ceiling($minLon / $lonStep) * $lonStep); $lonG -le $maxLon; $lonG += $lonStep) {
+            $p1 = & $proj $maxLat $lonG; $p2 = & $proj $minLat $lonG
             $gl = New-Object Windows.Shapes.Line; $gl.X1 = $p1.X; $gl.Y1 = $p1.Y; $gl.X2 = $p2.X; $gl.Y2 = $p2.Y
             $gl.Stroke = $brushConv.ConvertFrom('#111E38'); $gl.StrokeThickness = 0.8
             [void]$mapCanvas.Children.Add($gl)
         }
 
         # Vector Continents
-        $landFill   = $brushConv.ConvertFrom('#152340')
-        $landStroke = $brushConv.ConvertFrom('#2B4470')
+        $landFill   = $brushConv.ConvertFrom('#152442')
+        $landStroke = $brushConv.ConvertFrom('#2E4978')
         foreach ($polyCoords in $worldContinents) {
             $pg = New-Object Windows.Shapes.Polygon
-            $pg.Fill = $landFill; $pg.Stroke = $landStroke; $pg.StrokeThickness = 0.85
+            $pg.Fill = $landFill; $pg.Stroke = $landStroke; $pg.StrokeThickness = $(if ($isZoomed) { 1.1 } else { 0.85 })
             $pts = New-Object Windows.Media.PointCollection
             foreach ($pt in $polyCoords) { $pts.Add((& $proj ([double]$pt[1]) ([double]$pt[0]))) }
             $pg.Points = $pts
             [void]$mapCanvas.Children.Add($pg)
         }
 
-        # Global CS2 / DNS Relay Nodes color-coded by live ping
+        # Relay Nodes color-coded by live ping + crisp city/ping labels in Regional Zoom!
+        $labeledKeys = @{}
         foreach ($srv in $state.ServersList) {
-            $sp = & $proj ([double]$srv.Lat) ([double]$srv.Lon)
+            $slat = [double]$srv.Lat; $slon = [double]$srv.Lon
+            if ($slon -lt ($minLon - 2) -or $slon -gt ($maxLon + 2) -or $slat -lt ($minLat - 2) -or $slat -gt ($maxLat + 2)) { continue }
+            $sp = & $proj $slat $slon
             $isSel = ($srv.IP -eq $state.TargetIp)
             $dotCol = if ($isSel) { '#38BDF8' } elseif ($srv.PingMs -le 20) { '#10B981' } elseif ($srv.PingMs -le 55) { '#22D3EE' } elseif ($srv.PingMs -le 120) { '#F59E0B' } else { '#64748B' }
-            $sz = if ($isSel) { 7.5 } else { 4.8 }
+            $sz = if ($isSel) { 8.5 } elseif ($isZoomed) { 6.5 } else { 4.8 }
             $el = New-Object Windows.Shapes.Ellipse; $el.Width = $sz; $el.Height = $sz; $el.Fill = $brushConv.ConvertFrom($dotCol)
             [Windows.Controls.Canvas]::SetLeft($el, $sp.X - ($sz / 2.0)); [Windows.Controls.Canvas]::SetTop($el, $sp.Y - ($sz / 2.0))
             [void]$mapCanvas.Children.Add($el)
+
+            # Avoid stacking identical-coord DNS labels on top of AMS/Edge
+            $coordKey = "$([Math]::Round($slat,0)),$([Math]::Round($slon,0))"
+            if ($isZoomed -and ($isSel -or ($srv.Name -match 'Valve' -and -not $labeledKeys.ContainsKey($coordKey)))) {
+                $labeledKeys[$coordKey] = $true
+                $tag = New-Object Windows.Controls.TextBlock
+                $tag.Text = ("{0} {1:F0}ms" -f $srv.Code, $srv.PingMs)
+                $tag.FontSize = 8.5; $tag.FontFamily = New-Object Windows.Media.FontFamily('Consolas')
+                $tag.FontWeight = if ($isSel) { 'Bold' } else { 'Normal' }
+                $tag.Foreground = $brushConv.ConvertFrom($(if ($isSel) { '#38BDF8' } else { '#CBD5E1' }))
+                [Windows.Controls.Canvas]::SetLeft($tag, $sp.X + 5); [Windows.Controls.Canvas]::SetTop($tag, $sp.Y - 6)
+                [void]$mapCanvas.Children.Add($tag)
+            }
         }
 
         # Curved Geodesic Arc: User -> Target Server
