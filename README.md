@@ -1,6 +1,6 @@
 # WinJitterLab — Fix CS2 Jitter, Packet Loss & Bufferbloat Without an SQM Router
 
-**A free, open-source 60Hz Cloudflare-style live latency/jitter speedtest & 1-click Windows 10/11 network optimizer — built specifically to fix Counter-Strike 2 (CS2) jitter, packet loss, high ping spikes, and bufferbloat without buying an SQM router.**
+**A free, open-source 60Hz live tactical telemetry dashboard, global route map, bufferbloat speedtest & 1-click Windows 10/11 network optimizer — built specifically to fix Counter-Strike 2 (CS2) jitter, packet loss, high ping spikes, and bufferbloat without buying an SQM router.**
 
 Single-file, zero-install dark-mode desktop dashboard launched straight from PowerShell. Zero third-party binaries or kernel drivers — **100% safe with VAC, FACEIT AC, Vanguard, EAC, and BattlEye**, automatically scanning and saving your machine's original values before touching anything so you can roll back with one click of **Restore**.
 
@@ -69,17 +69,22 @@ After CS2's network telemetry update exposed live **`↓Jitter` / `↑Jitter`** 
 - **+25 to +35 ms bufferbloat** on Speedtest.net / Waveform whenever anything downloads or uploads in the background
 - **Broken Windows "ping booster" scripts** that blindly apply registry hacks or enable Windows 11 `BBRv2` without fixing the `loopbacklargemtu` bug (which crashes Steam `steamwebhelper`, Discord, and localhost apps)
 
-**WinJitterLab was created specifically to solve CS2 jitter, packet loss, and bufferbloat scientifically on Windows** — running a real 3-phase test (**`1. Unloaded` -> `2. Download Load` -> `3. Upload Load`**) and scoring your line with **Cloudflare AIM Network Quality Ratings** + **Bufferbloat Grade**.
+**WinJitterLab was created specifically to solve CS2 jitter, packet loss, and bufferbloat scientifically on Windows** — running a real 3-phase test (**`1. Unloaded` -> `2. Download Load` -> `3. Upload Load`**) with a live global relay route map, percentile spread whiskers, and real-time **Network Quality Ratings** + **Bufferbloat Grade**.
 
 ---
 
-## Features Inside the 60Hz Visual Panel (v2.0)
+## Features Inside the 60Hz Tactical Dashboard (v3.0)
 
-### 1. Live 60Hz Cloudflare-Style Telemetry & AIM Ratings
+### 1. Live Vector World Map & Animated Geodesic Route
+- Plots **your real geolocation** as a pulsing emerald beacon alongside **14 global Valve CS2 SDR & DNS relays** color-coded by live ping.
+- Draws a **curved glowing route arc** to any selected server with a **60Hz animated packet pulse** flying across the globe, plus real **Haversine distance (km)** and **theoretical glass-fiber speed-of-light RTT floor**.
+- Click any server in the auto-ranked closest-servers list (or enter a custom CS2 server IP) to re-route instantly.
+
+### 2. 60Hz Dual-Line Telemetry, Percentile Whiskers & Quality Ratings
 - **Top Priority Layout:** **Live Ping & Jitter** (left) -> **Packet Loss & Status** -> **Download Speed (Mbps)** -> **Upload Speed (Mbps)** (right).
-- **Official-Style Cloudflare AIM Ratings + Bufferbloat Grade:** Live **`CS2 Gaming`**, **`Streaming`**, and **`Voice / RTC`** quality badges (`Great` / `Good` / `Average` / `Poor` / `Bad`) alongside your **`A+` to `F`** Bufferbloat Grade.
-- **3-Phase Live Stepper + Smooth 60Hz Dual-Line Graph:** Native C# async `SpeedEngine` runs **`1. Unloaded`** -> **`2. Download Load`** (6 async streams) -> **`3. Upload Load`** (4 async streams) with instant cancellation, phase background shading, smooth cyan Ping & orange Jitter lines, and glowing live tip dots.
-- **Auto-Discovery:** Detects your **Public IP**, **ISP / ASN & City**, **Nearest Cloudflare Edge**, **Active NIC & Link Speed**, **Router Gateway**, **ISP Hop 2**, and auto-ranks 14 closest **Valve CS2 SDR** & DNS servers.
+- **Network Quality Ratings + Bufferbloat Grade:** Live **`CS2 Gaming`**, **`Streaming`**, and **`Voice / RTC`** quality badges (`Great` / `Good` / `Average` / `Poor` / `Bad`) alongside your **`A+` to `F`** Bufferbloat Grade.
+- **3-Phase Live Stepper + Smooth 60Hz Dual-Line Waveform:** Native C# async `SpeedEngine` runs **`1. Unloaded`** -> **`2. Download Load`** (6 async streams) -> **`3. Upload Load`** (4 async streams) with phase-colored background bands, smooth cyan Ping & orange Jitter lines, and glowing live tip dots.
+- **Latency Spread Distribution Strip:** Interactive **Min / IQR (25th–75th) / Median / P95 whisker bars** comparing Unloaded, Download Active, and Upload Active spread side-by-side.
 - **Continuous Testing:** Toggle **Continuous Loop** to keep cycling full Unloaded -> Download -> Upload runs, or launch **Live 60Hz Monitor** on a second monitor.
 
 ### 2. True `1-Click Optimize (CS2 Optimal)` + 1-Click `Restore`
