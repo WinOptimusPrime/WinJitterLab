@@ -29,7 +29,7 @@ param(
 )
 
 $ErrorActionPreference = 'Continue'
-$script:Version    = '3.1.0'
+$script:Version    = '3.2.0'
 $script:DataDir    = Join-Path $env:USERPROFILE 'WinJitterLab'
 $script:BackupPath = Join-Path $script:DataDir 'original_machine_defaults.json'
 
@@ -734,7 +734,7 @@ function Invoke-RestoreSavedDefaultsAction {
 $script:WpfXaml = @"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="WinJitterLab v3.1 - Tactical CS2 Telemetry, Regional Route Map &amp; Bufferbloat Lab"
+        Title="WinJitterLab v3.2 - Tactical CS2 &amp; FACEIT Telemetry, Regional Map &amp; Bufferbloat Lab"
         Width="1120" Height="740" MinWidth="940" MinHeight="640"
         WindowStartupLocation="CenterScreen"
         Foreground="#F8FAFC" FontFamily="Segoe UI">
@@ -857,7 +857,7 @@ $script:WpfXaml = @"
                 <StackPanel Grid.Column="0" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <TextBlock Text="WinJitterLab" FontSize="20" FontWeight="Bold" Foreground="#38BDF8"/>
-                        <TextBlock Text=" v3.1" FontSize="12" Foreground="#64748B" VerticalAlignment="Bottom" Margin="4,0,10,2"/>
+                        <TextBlock Text=" v3.2" FontSize="12" Foreground="#64748B" VerticalAlignment="Bottom" Margin="4,0,10,2"/>
                         <Border x:Name="AdminBadge" Background="#1E293B" CornerRadius="6" Padding="7,2" VerticalAlignment="Center">
                             <TextBlock x:Name="AdminBadgeText" Text="CHECKING..." FontSize="10" FontWeight="Bold" Foreground="#94A3B8"/>
                         </Border>
@@ -1121,10 +1121,14 @@ $script:WpfXaml = @"
                         <Canvas x:Name="MapCanvas" Background="Transparent"/>
                     </Border>
 
-                    <!-- Server List Header -->
+                    <!-- Server List Header + Filter Pills -->
                     <DockPanel Grid.Row="2" Margin="0,0,0,6">
-                        <TextBlock Text="CLOSEST SERVERS (CLICK TO ROUTE)" FontSize="9.5" FontWeight="Bold" Foreground="#94A3B8" VerticalAlignment="Center"/>
-                        <Button x:Name="BtnScanServers" Content="Rescan" Style="{StaticResource ActionBtn}" Padding="8,3" FontSize="10.5" HorizontalAlignment="Right"/>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button x:Name="BtnFiltAll"    Content="All"    Style="{StaticResource ActionBtn}" Padding="7,2" FontSize="10" Margin="0,0,4,0" Background="#164E63" BorderBrush="#38BDF8"/>
+                            <Button x:Name="BtnFiltFaceit" Content="FACEIT" Style="{StaticResource ActionBtn}" Padding="7,2" FontSize="10" Margin="0,0,4,0" Foreground="#FB923C"/>
+                            <Button x:Name="BtnFiltValve"  Content="Valve"  Style="{StaticResource ActionBtn}" Padding="7,2" FontSize="10" Foreground="#38BDF8"/>
+                        </StackPanel>
+                        <Button x:Name="BtnScanServers" Content="Rescan" Style="{StaticResource ActionBtn}" Padding="8,2" FontSize="10" HorizontalAlignment="Right"/>
                     </DockPanel>
 
                     <ListBox x:Name="LstServers" Grid.Row="3" Background="#070D1B" BorderBrush="#1E2F4E" BorderThickness="1"
@@ -1197,7 +1201,7 @@ function Start-WinJitterLabGui {
         'Step1Box','TxtStep1','Step2Box','TxtStep2','Step3Box','TxtStep3',
         'ChartCanvas','TxtChartScale','DistCanvas','TxtDistLegend',
         'LblHop1','TxtHop1','LblHop2','TxtHop2','LblHop3','TxtHop3','TxtVerdict',
-        'MapCanvas','TxtMapHud','BtnMapZoom','BtnScanServers','LstServers','TxtCustomIp','BtnUseCustom',
+        'MapCanvas','TxtMapHud','BtnMapZoom','BtnFiltAll','BtnFiltFaceit','BtnFiltValve','BtnScanServers','LstServers','TxtCustomIp','BtnUseCustom',
         'BtnFullTest','ChkLoopTest','BtnLiveMon','BtnOneClick','BtnRevert','TxtFooterLog'
     )) {
         $ctl[$name] = $win.FindName($name)
@@ -1240,6 +1244,9 @@ function Start-WinJitterLabGui {
         TargetCode    = 'EDGE'
         ServersReady  = $false
         ServersList   = @()
+        FilteredList  = @()
+        ServerFilter  = 'ALL'
+        ListDirty     = $true
         MapMode       = 'REGION'
         MapDirty      = $true
         DlMbps        = 0.0
@@ -1336,25 +1343,33 @@ function Start-WinJitterLabGui {
             }
         } catch {}
 
-        $S.Footer = 'Scanning 14 global CS2 & DNS relays to map closest routes...'
+        $S.Footer = 'Scanning 22 FACEIT, Valve CS2 & DNS relays across Europe, NA & Asia...'
         $candidates = @(
-            @{ Name = 'Cloudflare Edge';      Code = $edgeCode; IP = '1.1.1.1';         Lat = $edgeLat; Lon = $edgeLon }
-            @{ Name = 'Google DNS';           Code = 'GOOG';    IP = '8.8.8.8';         Lat = $edgeLat; Lon = $edgeLon }
-            @{ Name = 'Quad9 DNS';            Code = 'Q9';      IP = '9.9.9.9';         Lat = $edgeLat; Lon = $edgeLon }
-            @{ Name = 'Valve CS2 Amsterdam';  Code = 'AMS';     IP = '155.133.248.34';  Lat = 52.37;    Lon = 4.90 }
-            @{ Name = 'Valve CS2 Frankfurt';  Code = 'FRA';     IP = '155.133.226.68';  Lat = 50.11;    Lon = 8.68 }
-            @{ Name = 'Valve CS2 London';     Code = 'LHR';     IP = '162.254.196.65';  Lat = 51.51;    Lon = -0.13 }
-            @{ Name = 'Valve CS2 Vienna';     Code = 'VIE';     IP = '146.66.155.1';    Lat = 48.21;    Lon = 16.37 }
-            @{ Name = 'Valve CS2 Stockholm';  Code = 'STO';     IP = '162.254.199.169'; Lat = 59.33;    Lon = 18.07 }
-            @{ Name = 'Valve CS2 Warsaw';     Code = 'WAW';     IP = '155.133.230.34';  Lat = 52.23;    Lon = 21.01 }
-            @{ Name = 'Valve CS2 Virginia';   Code = 'IAD';     IP = '162.254.192.100'; Lat = 39.04;    Lon = -77.49 }
-            @{ Name = 'Valve CS2 Chicago';    Code = 'ORD';     IP = '162.254.193.46';  Lat = 41.88;    Lon = -87.63 }
-            @{ Name = 'Valve CS2 LosAngeles'; Code = 'LAX';     IP = '162.254.195.44';  Lat = 34.05;    Lon = -118.24 }
-            @{ Name = 'Valve CS2 Singapore';  Code = 'SGP';     IP = '103.28.54.16';    Lat = 1.35;     Lon = 103.82 }
-            @{ Name = 'Valve CS2 Tokyo';      Code = 'TYO';     IP = '155.133.245.1';   Lat = 35.68;    Lon = 139.65 }
+            @{ Name = 'FACEIT Amsterdam';     Tag = 'FACEIT'; Code = 'F-AMS'; IP = '5.200.20.245';    Lat = 52.37;    Lon = 4.90 }
+            @{ Name = 'FACEIT Rotterdam';     Tag = 'FACEIT'; Code = 'F-RTM'; IP = '213.163.76.133';  Lat = 51.92;    Lon = 4.48 }
+            @{ Name = 'FACEIT Frankfurt';     Tag = 'FACEIT'; Code = 'F-FRA'; IP = '188.122.68.53';   Lat = 50.11;    Lon = 8.68 }
+            @{ Name = 'FACEIT London';        Tag = 'FACEIT'; Code = 'F-LON'; IP = '34.89.0.1';       Lat = 51.51;    Lon = -0.13 }
+            @{ Name = 'FACEIT Helsinki';      Tag = 'FACEIT'; Code = 'F-HEL'; IP = '35.228.0.1';      Lat = 60.17;    Lon = 24.94 }
+            @{ Name = 'FACEIT Virginia';      Tag = 'FACEIT'; Code = 'F-IAD'; IP = '34.86.1.1';       Lat = 39.04;    Lon = -77.49 }
+            @{ Name = 'Valve CS2 Amsterdam';  Tag = 'VALVE';  Code = 'AMS';   IP = '155.133.248.34';  Lat = 52.37;    Lon = 4.90 }
+            @{ Name = 'Valve CS2 Paris';      Tag = 'VALVE';  Code = 'PAR';   IP = '162.254.197.36';  Lat = 48.86;    Lon = 2.35 }
+            @{ Name = 'Valve CS2 Frankfurt';  Tag = 'VALVE';  Code = 'FRA';   IP = '155.133.226.68';  Lat = 50.11;    Lon = 8.68 }
+            @{ Name = 'Valve CS2 London';     Tag = 'VALVE';  Code = 'LHR';   IP = '162.254.196.65';  Lat = 51.51;    Lon = -0.13 }
+            @{ Name = 'Valve CS2 Helsinki';   Tag = 'VALVE';  Code = 'HEL';   IP = '95.172.65.1';     Lat = 60.17;    Lon = 24.94 }
+            @{ Name = 'Valve CS2 Vienna';     Tag = 'VALVE';  Code = 'VIE';   IP = '146.66.155.1';    Lat = 48.21;    Lon = 16.37 }
+            @{ Name = 'Valve CS2 Stockholm';  Tag = 'VALVE';  Code = 'STO';   IP = '162.254.199.169'; Lat = 59.33;    Lon = 18.07 }
+            @{ Name = 'Valve CS2 Warsaw';     Tag = 'VALVE';  Code = 'WAW';   IP = '155.133.230.34';  Lat = 52.23;    Lon = 21.01 }
+            @{ Name = 'Valve CS2 Madrid';     Tag = 'VALVE';  Code = 'MAD';   IP = '155.133.246.34';  Lat = 40.42;    Lon = -3.70 }
+            @{ Name = 'Valve CS2 Virginia';   Tag = 'VALVE';  Code = 'IAD';   IP = '162.254.192.100'; Lat = 39.04;    Lon = -77.49 }
+            @{ Name = 'Valve CS2 Chicago';    Tag = 'VALVE';  Code = 'ORD';   IP = '162.254.193.46';  Lat = 41.88;    Lon = -87.63 }
+            @{ Name = 'Valve CS2 LosAngeles'; Tag = 'VALVE';  Code = 'LAX';   IP = '162.254.195.44';  Lat = 34.05;    Lon = -118.24 }
+            @{ Name = 'Valve CS2 Singapore';  Tag = 'VALVE';  Code = 'SGP';   IP = '103.28.54.16';    Lat = 1.35;     Lon = 103.82 }
+            @{ Name = 'Valve CS2 Tokyo';      Tag = 'VALVE';  Code = 'TYO';   IP = '155.133.245.1';   Lat = 35.68;    Lon = 139.65 }
+            @{ Name = 'Cloudflare Edge';      Tag = 'DNS';    Code = $edgeCode; IP = '1.1.1.1';       Lat = $edgeLat; Lon = $edgeLon }
+            @{ Name = 'Google DNS';           Tag = 'DNS';    Code = 'GOOG';  IP = '8.8.8.8';         Lat = $edgeLat; Lon = $edgeLon }
         )
 
-        $pool = [RunspaceFactory]::CreateRunspacePool(1, 14)
+        $pool = [RunspaceFactory]::CreateRunspacePool(1, 22)
         $pool.Open()
         $pingOne = {
             param($C)
@@ -1372,7 +1387,7 @@ function Start-WinJitterLabGui {
             }
             if ($vals.Count -gt 0) {
                 return [PSCustomObject]@{
-                    Name = $C.Name; Code = $C.Code; IP = $C.IP; Lat = [double]$C.Lat; Lon = [double]$C.Lon
+                    Name = $C.Name; Tag = $C.Tag; Code = $C.Code; IP = $C.IP; Lat = [double]$C.Lat; Lon = [double]$C.Lon
                     PingMs = [Math]::Round(($vals | Measure-Object -Average).Average, 1)
                 }
             }
@@ -1399,8 +1414,9 @@ function Start-WinJitterLabGui {
             $S.Hop3Text   = "$($best.PingMs) ms"
         }
         $S.ServersReady = $true
+        $S.ListDirty    = $true
         $S.MapDirty     = $true
-        $S.Footer       = "Ready! Mapped $($ranked.Count) global relays. Closest: $($S.TargetName)."
+        $S.Footer       = "Ready! Mapped $($ranked.Count) FACEIT & Valve CS2 relays. Closest: $($S.TargetName)."
     }
 
     # --- Full 3-Phase Speedtest + Bufferbloat + Cloudflare AIM Worker (Bug-Free List Passing) ---
@@ -1450,9 +1466,9 @@ function Start-WinJitterLabGui {
                 if ($Prev.Value -ge 0) { $Rfc.Value = $Rfc.Value + ($jit - $Rfc.Value) / 16.0 }
                 $Prev.Value = $Ms; $S.LivePing = $Ms; $S.RfcJit = $Rfc.Value
                 [void]$S.PingHistory.Add($Ms); [void]$S.JitterHistory.Add($jit); [void]$S.PhaseHistory.Add($PhaseNum)
-                while ($S.PingHistory.Count -gt 180)   { $S.PingHistory.RemoveAt(0) }
-                while ($S.JitterHistory.Count -gt 180) { $S.JitterHistory.RemoveAt(0) }
-                while ($S.PhaseHistory.Count -gt 180)  { $S.PhaseHistory.RemoveAt(0) }
+                while ($S.PingHistory.Count -gt 120)   { $S.PingHistory.RemoveAt(0) }
+                while ($S.JitterHistory.Count -gt 120) { $S.JitterHistory.RemoveAt(0) }
+                while ($S.PhaseHistory.Count -gt 120)  { $S.PhaseHistory.RemoveAt(0) }
                 if ($null -ne $PhaseList -and $PhaseList.Count -ge 2) {
                     $st = & $calcStats $PhaseList.ToArray()
                     if ($st) { $S.AvgJit = $st.AvgJit }
@@ -1469,14 +1485,14 @@ function Start-WinJitterLabGui {
             while ([datetime]::UtcNow -lt $endU -and -not $S.Cancel) {
                 $S.Sent++
                 $okPing = $false; $ms = 0.0
-                try { $sw.Restart(); $rep = $ping.Send($target, 500, $buf, $opts); $sw.Stop(); if ($rep.Status -eq 'Success') { $okPing = $true; $ms = $sw.Elapsed.TotalMilliseconds } } catch {}
+                try { $sw.Restart(); $rep = $ping.Send($target, 800, $buf, $opts); $sw.Stop(); if ($rep.Status -eq 'Success') { $okPing = $true; $ms = $sw.Elapsed.TotalMilliseconds } } catch {}
                 if ($okPing) { & $pushSample $ms 1 ([ref]$prevMs) ([ref]$rfcVal) $uList $true } else { $S.Lost++ }
                 if (($tk % 3 -eq 0) -and $gw) {
                     try { $sw.Restart(); $r1 = $ping.Send($gw, 250, $buf, $opts); $sw.Stop(); if ($r1.Status -eq 'Success') { $uGw.Add($sw.Elapsed.TotalMilliseconds); $S.Hop1Text = ("{0:F2} ms" -f $sw.Elapsed.TotalMilliseconds) } } catch {}
                 } elseif (($tk % 3 -eq 1) -and $ispHop) {
                     try { $sw.Restart(); $r2 = $ping.Send($ispHop, 250, $buf, $opts); $sw.Stop(); if ($r2.Status -eq 'Success') { $uIsp.Add($sw.Elapsed.TotalMilliseconds); $S.Hop2Text = ("{0:F2} ms" -f $sw.Elapsed.TotalMilliseconds) } } catch {}
                 }
-                $tk++; Start-Sleep -Milliseconds 95
+                $tk++; Start-Sleep -Milliseconds 185
             }
             $uStats = & $calcStats $uList.ToArray(); $uGwStats = & $calcStats $uGw.ToArray(); $uIspStats = & $calcStats $uIsp.ToArray()
             if ($uStats) {
@@ -1502,12 +1518,12 @@ function Start-WinJitterLabGui {
                 }
                 $S.Sent++
                 $okPing = $false; $ms = 0.0
-                try { $sw.Restart(); $rep = $ping.Send($target, 600, $buf, $opts); $sw.Stop(); if ($rep.Status -eq 'Success') { $okPing = $true; $ms = $sw.Elapsed.TotalMilliseconds } } catch {}
+                try { $sw.Restart(); $rep = $ping.Send($target, 800, $buf, $opts); $sw.Stop(); if ($rep.Status -eq 'Success') { $okPing = $true; $ms = $sw.Elapsed.TotalMilliseconds } } catch {}
                 if ($okPing) { & $pushSample $ms 2 ([ref]$prevMs) ([ref]$rfcVal) $dlList ($el -ge 1.0) } else { $S.Lost++ }
                 if (($tk % 3 -eq 0) -and $gw -and $el -ge 1.0) {
                     try { $sw.Restart(); $r1 = $ping.Send($gw, 300, $buf, $opts); $sw.Stop(); if ($r1.Status -eq 'Success') { $dlGwList.Add($sw.Elapsed.TotalMilliseconds) } } catch {}
                 }
-                $tk++; Start-Sleep -Milliseconds 95
+                $tk++; Start-Sleep -Milliseconds 185
             }
             $dlSec = [Math]::Max(0.5, $dlSw.Elapsed.TotalSeconds); $dlFinalBytes = $engine.TotalBytes; $engine.Stop()
             $S.DlMbps = ($dlFinalBytes * 8.0) / ($dlSec * 1000000.0)
@@ -1536,12 +1552,12 @@ function Start-WinJitterLabGui {
                 }
                 $S.Sent++
                 $okPing = $false; $ms = 0.0
-                try { $sw.Restart(); $rep = $ping.Send($target, 600, $buf, $opts); $sw.Stop(); if ($rep.Status -eq 'Success') { $okPing = $true; $ms = $sw.Elapsed.TotalMilliseconds } } catch {}
+                try { $sw.Restart(); $rep = $ping.Send($target, 800, $buf, $opts); $sw.Stop(); if ($rep.Status -eq 'Success') { $okPing = $true; $ms = $sw.Elapsed.TotalMilliseconds } } catch {}
                 if ($okPing) { & $pushSample $ms 3 ([ref]$prevMs) ([ref]$rfcVal) $ulList ($el -ge 1.0) } else { $S.Lost++ }
                 if (($tk % 3 -eq 0) -and $gw -and $el -ge 1.0) {
                     try { $sw.Restart(); $r1 = $ping.Send($gw, 300, $buf, $opts); $sw.Stop(); if ($r1.Status -eq 'Success') { $ulGwList.Add($sw.Elapsed.TotalMilliseconds) } } catch {}
                 }
-                $tk++; Start-Sleep -Milliseconds 95
+                $tk++; Start-Sleep -Milliseconds 185
             }
             $ulSec = [Math]::Max(0.5, $ulSw.Elapsed.TotalSeconds); $ulFinalBytes = $engine.TotalBytes; $engine.Stop()
             $S.UlMbps = ($ulFinalBytes * 8.0) / ($ulSec * 1000000.0)
@@ -1617,11 +1633,11 @@ function Start-WinJitterLabGui {
         } finally { $engine.Stop(); $engine.Dispose(); $S.ActiveStep = 0; $S.Running = $false; $S.Mode = 'IDLE' }
     }
 
-    # --- Live 60Hz Monitor Worker (25Hz ICMP to avoid server DDoS rate-limits, 60Hz smooth UI) ---
+    # --- Live 60Hz Monitor Worker (5Hz rate-limit-safe ICMP probes + 60Hz smooth UI rendering) ---
     $liveMonBlock = {
         param($S)
         $S.Running = $true; $S.Mode = 'MONITOR'; $S.Cancel = $false; $S.ActiveStep = 1
-        $S.Phase = 'LIVE 60Hz MONITOR'; $S.Sent = 0; $S.Lost = 0
+        $S.Phase = 'LIVE 60Hz MONITOR (5Hz ICMP)'; $S.Sent = 0; $S.Lost = 0
         [void]$S.PingHistory.Clear(); [void]$S.JitterHistory.Clear(); [void]$S.PhaseHistory.Clear()
 
         $target = $S.TargetIp
@@ -1629,21 +1645,21 @@ function Start-WinJitterLabGui {
         $sw = New-Object System.Diagnostics.Stopwatch; $frameSw = New-Object System.Diagnostics.Stopwatch
         $buf = New-Object byte[] 32; $opts = New-Object System.Net.NetworkInformation.PingOptions(64, $true)
         $winList = New-Object System.Collections.Generic.List[double]; $prevMs = -1.0; $rfc = 0.0
-        $S.Footer = "Live telemetry on $target (60Hz smooth graph + animated route). Click 'Stop Monitor' anytime."
+        $S.Footer = "Live telemetry on $target (60Hz smooth UI, 5Hz rate-limit-safe ICMP). Click 'Stop Monitor' anytime."
 
         while (-not $S.Cancel) {
             $frameSw.Restart(); $S.Sent++
             $ok = $false; $ms = 0.0
-            try { $sw.Restart(); $rep = $ping.Send($target, 500, $buf, $opts); $sw.Stop(); if ($rep.Status -eq 'Success') { $ok = $true; $ms = $sw.Elapsed.TotalMilliseconds } } catch {}
+            try { $sw.Restart(); $rep = $ping.Send($target, 800, $buf, $opts); $sw.Stop(); if ($rep.Status -eq 'Success') { $ok = $true; $ms = $sw.Elapsed.TotalMilliseconds } } catch {}
             if ($ok) {
-                $winList.Add($ms); while ($winList.Count -gt 180) { $winList.RemoveAt(0) }
+                $winList.Add($ms); while ($winList.Count -gt 120) { $winList.RemoveAt(0) }
                 $jit = if ($prevMs -ge 0) { [Math]::Abs($ms - $prevMs) } else { 0.0 }
                 if ($prevMs -ge 0) { $rfc = $rfc + ($jit - $rfc) / 16.0 }
                 $prevMs = $ms; $S.LivePing = $ms; $S.RfcJit = $rfc
                 [void]$S.PingHistory.Add($ms); [void]$S.JitterHistory.Add($jit); [void]$S.PhaseHistory.Add(1)
-                while ($S.PingHistory.Count -gt 180)   { $S.PingHistory.RemoveAt(0) }
-                while ($S.JitterHistory.Count -gt 180) { $S.JitterHistory.RemoveAt(0) }
-                while ($S.PhaseHistory.Count -gt 180)  { $S.PhaseHistory.RemoveAt(0) }
+                while ($S.PingHistory.Count -gt 120)   { $S.PingHistory.RemoveAt(0) }
+                while ($S.JitterHistory.Count -gt 120) { $S.JitterHistory.RemoveAt(0) }
+                while ($S.PhaseHistory.Count -gt 120)  { $S.PhaseHistory.RemoveAt(0) }
                 if ($winList.Count -ge 2) {
                     $sr = $winList.ToArray() | Sort-Object; $n = $sr.Count
                     $diffs = for ($i=1;$i -lt $winList.Count;$i++) { [Math]::Abs($winList[$i] - $winList[$i-1]) }
@@ -1652,13 +1668,25 @@ function Start-WinJitterLabGui {
                     $S.Hop3Text  = ("{0:F1} ms (Jit {1:F2})" -f $sr[[int]($n*0.5)], $aj)
                 }
             } else { $S.Lost++ }
-            $rem = [int](40 - $frameSw.Elapsed.TotalMilliseconds)
+            $rem = [int](200 - $frameSw.Elapsed.TotalMilliseconds)
             if ($rem -gt 1) { Start-Sleep -Milliseconds $rem }
         }
         $S.ActiveStep = 0; $S.Phase = 'IDLE - Monitor stopped'; $S.Running = $false; $S.Mode = 'IDLE'
     }
 
     # --- Wire Buttons ---
+    $setFilter = {
+        param([string]$Mode)
+        $state.ServerFilter = $Mode
+        $state.ListDirty = $true; $state.MapDirty = $true
+        $ctl.BtnFiltAll.Background    = $brushConv.ConvertFrom($(if ($Mode -eq 'ALL')    { '#164E63' } else { '#18233C' }))
+        $ctl.BtnFiltFaceit.Background = $brushConv.ConvertFrom($(if ($Mode -eq 'FACEIT') { '#7C2D12' } else { '#18233C' }))
+        $ctl.BtnFiltValve.Background  = $brushConv.ConvertFrom($(if ($Mode -eq 'VALVE')  { '#164E63' } else { '#18233C' }))
+    }
+    $ctl.BtnFiltAll.Add_Click({    & $setFilter 'ALL' })
+    $ctl.BtnFiltFaceit.Add_Click({ & $setFilter 'FACEIT' })
+    $ctl.BtnFiltValve.Add_Click({  & $setFilter 'VALVE' })
+
     $ctl.BtnMapZoom.Add_Click({
         if ($state.MapMode -eq 'REGION') { $state.MapMode = 'WORLD'; $ctl.BtnMapZoom.Content = 'Region' }
         else { $state.MapMode = 'REGION'; $ctl.BtnMapZoom.Content = 'World' }
@@ -1667,8 +1695,8 @@ function Start-WinJitterLabGui {
     $ctl.BtnScanServers.Add_Click({ if ($state.Running) { return }; $state.ServersReady = $false; $null = & $startBgTask $scanServersBlock @($state) })
     $ctl.LstServers.Add_SelectionChanged({
         $idx = $ctl.LstServers.SelectedIndex
-        if ($idx -ge 0 -and $idx -lt $state.ServersList.Count) {
-            $sel = $state.ServersList[$idx]
+        if ($idx -ge 0 -and $idx -lt $state.FilteredList.Count) {
+            $sel = $state.FilteredList[$idx]
             $state.TargetIp = $sel.IP; $state.TargetName = "$($sel.Name) ($($sel.IP))"
             $state.TargetLat = $sel.Lat; $state.TargetLon = $sel.Lon; $state.TargetCode = $sel.Code
             $state.MapDirty = $true
@@ -1840,32 +1868,42 @@ function Start-WinJitterLabGui {
             [void]$mapCanvas.Children.Add($pg)
         }
 
-        # Relay Nodes color-coded by live ping + crisp city/ping labels in Regional Zoom!
+        # Relay Nodes: FACEIT (Orange #FF5500) vs Valve CS2 (Cyan/Emerald #38BDF8/#10B981) + crisp city/ping labels!
         $labeledKeys = @{}
-        foreach ($srv in $state.ServersList) {
+        $visibleSrvs = @($state.ServersList | Where-Object { $state.ServerFilter -eq 'ALL' -or $_.Tag -eq $state.ServerFilter })
+        foreach ($srv in $visibleSrvs) {
             $slat = [double]$srv.Lat; $slon = [double]$srv.Lon
             if ($slon -lt ($minLon - 2) -or $slon -gt ($maxLon + 2) -or $slat -lt ($minLat - 2) -or $slat -gt ($maxLat + 2)) { continue }
             $sp = & $proj $slat $slon
             $isSel = ($srv.IP -eq $state.TargetIp)
-            $dotCol = if ($isSel) { '#38BDF8' } elseif ($srv.PingMs -le 20) { '#10B981' } elseif ($srv.PingMs -le 55) { '#22D3EE' } elseif ($srv.PingMs -le 120) { '#F59E0B' } else { '#64748B' }
+            $isFaceit = ($srv.Tag -eq 'FACEIT')
+            $dotCol = if ($isSel) { '#FFFFFF' } elseif ($isFaceit) { '#FF5500' } elseif ($srv.Tag -eq 'VALVE') { '#38BDF8' } else { '#94A3B8' }
             $sz = if ($isSel) { 8.5 } elseif ($isZoomed) { 6.5 } else { 4.8 }
             $el = New-Object Windows.Shapes.Ellipse; $el.Width = $sz; $el.Height = $sz; $el.Fill = $brushConv.ConvertFrom($dotCol)
+            if ($isSel) { $el.Stroke = $brushConv.ConvertFrom($(if ($isFaceit) { '#FF5500' } else { '#38BDF8' })); $el.StrokeThickness = 2 }
             [Windows.Controls.Canvas]::SetLeft($el, $sp.X - ($sz / 2.0)); [Windows.Controls.Canvas]::SetTop($el, $sp.Y - ($sz / 2.0))
             [void]$mapCanvas.Children.Add($el)
 
-            # Avoid stacking identical-coord DNS labels on top of AMS/Edge
             $coordKey = "$([Math]::Round($slat,0)),$([Math]::Round($slon,0))"
-            if ($isZoomed -and ($isSel -or ($srv.Name -match 'Valve' -and -not $labeledKeys.ContainsKey($coordKey)))) {
+            if ($isZoomed -and ($isSel -or ($srv.Tag -in 'FACEIT','VALVE' -and -not $labeledKeys.ContainsKey($coordKey)))) {
                 $labeledKeys[$coordKey] = $true
                 $tag = New-Object Windows.Controls.TextBlock
                 $tag.Text = ("{0} {1:F0}ms" -f $srv.Code, $srv.PingMs)
-                $tag.FontSize = 8.5; $tag.FontFamily = New-Object Windows.Media.FontFamily('Consolas')
+                $tag.FontSize = 8.2; $tag.FontFamily = New-Object Windows.Media.FontFamily('Consolas')
                 $tag.FontWeight = if ($isSel) { 'Bold' } else { 'Normal' }
-                $tag.Foreground = $brushConv.ConvertFrom($(if ($isSel) { '#38BDF8' } else { '#CBD5E1' }))
+                $tag.Foreground = $brushConv.ConvertFrom($(if ($isSel) { '#FFFFFF' } elseif ($isFaceit) { '#FB923C' } else { '#7DD3FC' }))
                 [Windows.Controls.Canvas]::SetLeft($tag, $sp.X + 5); [Windows.Controls.Canvas]::SetTop($tag, $sp.Y - 6)
                 [void]$mapCanvas.Children.Add($tag)
             }
         }
+
+        # Tiny Map Legend (bottom-left corner)
+        $leg = New-Object Windows.Controls.TextBlock
+        $leg.Text = "Green=YOU  Orange=FACEIT  Cyan=Valve"
+        $leg.FontSize = 8.5; $leg.FontFamily = New-Object Windows.Media.FontFamily('Consolas')
+        $leg.Foreground = $brushConv.ConvertFrom('#64748B')
+        [Windows.Controls.Canvas]::SetLeft($leg, 6); [Windows.Controls.Canvas]::SetTop($leg, $mh - 15)
+        [void]$mapCanvas.Children.Add($leg)
 
         # Curved Geodesic Arc: User -> Target Server
         $uPt = & $proj ([double]$state.UserLat) ([double]$state.UserLon)
@@ -1996,17 +2034,20 @@ function Start-WinJitterLabGui {
         if ($state.IspHop)  { $ctl.LblHop2.Text = "ISP HOP ($($state.IspHop))" }
         $ctl.TxtHop1.Text = $state.Hop1Text; $ctl.TxtHop2.Text = $state.Hop2Text; $ctl.TxtHop3.Text = $state.Hop3Text
 
-        if ($state.ServersReady -and -not $uiAnim.Populated) {
+        if ($state.ServersReady -and $state.ListDirty) {
             $ctl.LstServers.Items.Clear()
-            $rank = 1
-            foreach ($srv in $state.ServersList) {
-                $prefix = if ($rank -eq 1) { '* ' } else { '  ' }
-                [void]$ctl.LstServers.Items.Add(("{0}{1,5:F1} ms  {2}" -f $prefix, $srv.PingMs, $srv.Name))
-                $rank++
+            $filt = @($state.ServersList | Where-Object { $state.ServerFilter -eq 'ALL' -or $_.Tag -eq $state.ServerFilter })
+            $state.FilteredList = $filt
+            $selIdx = 0; $i = 0
+            foreach ($srv in $filt) {
+                $badge = if ($srv.Tag -eq 'FACEIT') { '[F]' } elseif ($srv.Tag -eq 'VALVE') { '[V]' } else { '[D]' }
+                [void]$ctl.LstServers.Items.Add(("{0} {1,5:F1}ms  {2}" -f $badge, $srv.PingMs, $srv.Name))
+                if ($srv.IP -eq $state.TargetIp) { $selIdx = $i }
+                $i++
             }
-            if ($ctl.LstServers.Items.Count -gt 0) { $ctl.LstServers.SelectedIndex = 0 }
-            $uiAnim.Populated = $true; $state.MapDirty = $true
-        } elseif (-not $state.ServersReady) { $uiAnim.Populated = $false }
+            if ($ctl.LstServers.Items.Count -gt 0) { $ctl.LstServers.SelectedIndex = $selIdx }
+            $state.ListDirty = $false; $state.MapDirty = $true
+        }
 
         $uiAnim.Dl = $uiAnim.Dl + ($state.DlMbps - $uiAnim.Dl) * 0.25
         $uiAnim.Ul = $uiAnim.Ul + ($state.UlMbps - $uiAnim.Ul) * 0.25
@@ -2085,7 +2126,8 @@ function Start-WinJitterLabGui {
                 [Windows.Controls.Canvas]::SetLeft($gridLabels[$g], 2); [Windows.Controls.Canvas]::SetTop($gridLabels[$g], $y - 6.5)
             }
             if ($pings.Count -ge 2) {
-                $stepX = $plotW / 179.0
+                $spanPts = if ($state.Mode -eq 'MONITOR') { 119.0 } else { [Math]::Max(30.0, [double]($pings.Count - 1)) }
+                $stepX = $plotW / $spanPts
                 $rectMap = @{ 1 = $phaseRect1; 2 = $phaseRect2; 3 = $phaseRect3 }
                 foreach ($pId in @(1,2,3)) {
                     $fI = -1; $lI = -1
@@ -2127,7 +2169,7 @@ function Start-WinJitterLabGui {
     $win.Add_Closing({ $state.Cancel = $true; $timer.Stop() })
 
     if ($TestGuiLoad) {
-        Write-Host "WPF v3.0 Full Init (World Map + Geodesic Arc + Percentile Whiskers + C# SpeedEngine + 60Hz Chart): PASS!"
+        Write-Host "WPF v3.2 Full Init (Regional Auto-Zoom Map + FACEIT/Valve Filters + 5Hz ICMP / 60Hz UI + C# SpeedEngine): PASS!"
         $win.Close()
         return
     }
