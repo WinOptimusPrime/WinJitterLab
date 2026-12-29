@@ -9,7 +9,7 @@
 [![Anti-Cheat](https://img.shields.io/badge/FACEIT_%7C_VAC_%7C_Vanguard-100%25_Safe-10B981?style=flat-square)](#safety--transparency)
 [![License](https://img.shields.io/badge/License-MIT-27272A?style=flat-square)](LICENSE)
 
-**[Inspect Source Code](WinJitterLab.ps1)** &nbsp;&middot;&nbsp; **[WinCS2Lab (Full Windows 11 CS2 FPS &amp; GPU Auto-OC Suite)](https://github.com/WinOptimusPrime/WinCS2Lab)**
+**[Launch Installer Website](https://winoptimusprime.github.io/WinJitterLab/)** &nbsp;&middot;&nbsp; **[Inspect Source Code](WinJitterLab.ps1)** &nbsp;&middot;&nbsp; **[WinCS2Lab (Full Windows 11 CS2 FPS &amp; GPU Auto-OC Suite)](https://winoptimusprime.github.io/WinCS2Lab/)**
 
 </div>
 
