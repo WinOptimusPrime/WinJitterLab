@@ -43,12 +43,13 @@ After CS2's network telemetry update exposed live **`↓Jitter` / `↑Jitter`** 
 - **Continuous Loop:** Toggle **Continuous Loop** to continuously cycle Unloaded -> Download -> Upload tests back-to-back while tuning.
 - **Live 60Hz Monitor:** Run a continuous 60Hz Ping, Jitter, and Packet Loss telemetry graph against your closest CS2 server on a second monitor.
 
-### 4. 1-Click Optimize (Highest-Impact Verified CS2 & Bufferbloat Fixes)
-Saves your original configuration once to `%USERPROFILE%\WinJitterLab\baseline_backup.json` (never overwritten), then applies our proven low-jitter stack:
-- **Low-Jitter NIC & OS UDP/AFD Profile:** Disables `Interrupt Moderation`, `Flow Control`, `EEE / Green Ethernet / Power Saving`, `LSOv2`, `RSC`, OS `UDP URO/USO`, and `ms_pacer` (removes Windows FIFO QoS stalls), sets optimal `TX = 512` (prevents Realtek hardware-ring starvation into the slower NDIS software queue), sets `AFD` Fast I/O = `1500` MTU, and keeps hardware Checksum Offloads enabled.
+### 4. 1-Click Optimize (Universal Vendor-Agnostic CS2 & Bufferbloat Stack)
+Auto-detects your active wired Ethernet adapter **regardless of adapter name or vendor** (works dynamically across **Realtek, Intel I219/I225/I226, Killer, Marvell/Aquantia, Broadcom**, etc. by matching both multi-vendor registry keywords and display-name fallbacks), saves your full original state once to `%USERPROFILE%\WinJitterLab\baseline_backup.json`, and applies:
+- **Universal Low-Jitter NIC Profile:** Sets **both `Transmit Buffers = 512` and `Receive Buffers = 512`** (auto-snapped to your driver's valid step), disables `Interrupt Moderation`, `Flow Control`, `EEE / Advanced EEE / Green Ethernet / Gigabit Lite / Power Saving`, `LSOv2 (IPv4/IPv6)`, `RSC (IPv4/IPv6)`, `ARP/NS Offload`, `Wake-on-LAN`, and OS NIC Power Management while keeping Hardware Checksum Offloads (`Rx & Tx Enabled`).
+- **Clean OS Gaming & NDIS Stack:** Disables unnecessary NDIS filters (`ms_pacer`, `ms_lldp`, `ms_lltdio`, `ms_rspndr`), disables `UDP URO/USO` & `TCP RSC`, enables `TCP RSS`, sets `AFD` Fast I/O = `1500` MTU, disables MMCSS network throttling (`NetworkThrottlingIndex = 0xFFFFFFFF` + High `Games` priority), and disables AC PCIe ASPM wake jitter.
 - **Safe Windows 11 BBRv2 + Kernel TCP Pacing (`pacingprofile=always`):** Disables IPv4 & IPv6 `loopbacklargemtu` **first** (prevents Win11 24H2/25H2 Steam `steamwebhelper` crashes), runs 6 live `127.0.0.1` + `::1` stress tests, and **auto-rolls back to CUBIC** if any test fails.
 - **1G / 2.5G ISP-BNG Bypass Toggle:** For players on **2.5GbE+ NICs with ~1 Gbps over-provisioned fiber** (where downloads hit ~1.05–1.15 Gbps and trigger a +30 ms ISP BNG buffer), locking the NIC to `1.0 Gbps Full Duplex` keeps downloads below the ISP shaper and can drop download bufferbloat from **+30 ms to ~0 ms** without buying an SQM router!
-- **1-Click Factory Revert:** Instantly restores every original NIC, binding, TCP/UDP, and AFD setting from your saved JSON backup.
+- **1-Click Factory Revert:** Instantly restores every original NIC property, binding, MMCSS, TCP/UDP, and AFD setting from your saved JSON backup.
 
 ---
 
