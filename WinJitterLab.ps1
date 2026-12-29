@@ -30,7 +30,7 @@ param(
 )
 
 $ErrorActionPreference = 'Continue'
-$script:Version    = '4.1.0'
+$script:Version    = '4.2.0'
 $script:DataDir    = Join-Path $env:USERPROFILE 'WinJitterLab'
 $script:BackupPath = Join-Path $script:DataDir 'original_machine_defaults.json'
 
@@ -534,25 +534,20 @@ function Get-NetworkAuditSnapshot {
 
     $afdReg   = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\AFD\Parameters' -ErrorAction SilentlyContinue
     $mmcssReg = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile' -ErrorAction SilentlyContinue
-    $kernReg  = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\kernel' -ErrorAction SilentlyContinue
-    $ptReg    = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Power\PowerThrottling' -ErrorAction SilentlyContinue
+    $doReg    = Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization' -ErrorAction SilentlyContinue
     $ntiOff = $false
     if ($null -ne $mmcssReg.NetworkThrottlingIndex) {
         try { $v64 = [int64]$mmcssReg.NetworkThrottlingIndex; $ntiOff = ($v64 -eq -1 -or $v64 -eq 4294967295) } catch {}
     }
-    $aspmHex = (powercfg /qh SCHEME_CURRENT SUB_PCIEXPRESS ASPM 2>$null | Select-String ':\s*0x[0-9a-fA-F]{8}' | Select-Object -First 1) -join ''
-    $usbHex  = (powercfg /qh SCHEME_CURRENT 2a737441-1930-4402-8d77-b2bebba308a3 48e6b7a6-50f5-4782-a5d4-53bb8f07e226 2>$null | Select-String ':\s*0x[0-9a-fA-F]{8}' | Select-Object -First 1) -join ''
-    $aspmZero = ($aspmHex -match '0x00000000')
-    $usbZero  = ($usbHex  -match '0x00000000')
 
     $bufOk    = ($hasNic -and ($txVal -eq '512' -or $null -eq $txVal) -and ($rxVal -eq '512' -or $null -eq $rxVal))
     $offOk    = ($hasNic -and $badOffloads -eq 0 -and $chkMissing -eq 0)
     $pwrIrqOk = ($hasNic -and $nicRegOk -and $irqPriOk)
     $ndisOk   = ($hasNic -and $pacerOff -and $extraBindOff)
     $bbrOk    = ($cong -eq 'BBR2' -and $pacingAlways -and $lbSafe)
-    $udpOk    = ($uroOff -and $usoOff)
+    $udpOk    = ($uroOff -and $usoOff -and $rscOff)
     $dnsTcpOk = ($hasNic -and $noDelayOk -and $dnsCfOk)
-    $osOk     = ($afdReg.FastSendDatagramThreshold -eq 1500 -and $ntiOff -and $kernReg.GlobalTimerResolutionRequests -eq 1 -and $ptReg.PowerThrottlingOff -eq 1 -and $aspmZero -and $usbZero)
+    $netRegOk = ($afdReg.FastSendDatagramThreshold -eq 1500 -and $ntiOff -and ($doReg.DODownloadMode -eq 0))
     $hasBak   = (Test-Path $script:BackupPath -ErrorAction SilentlyContinue)
 
     $checklist = @(
@@ -563,7 +558,7 @@ function Get-NetworkAuditSnapshot {
         [PSCustomObject]@{ Category = 'Safe Win11 BBRv2 (Bg TCP)';      Ok = $bbrOk;    Detail = "TCP:$cong | Pacing=always:$pacingAlways | LoopbackMTU Safe:$lbSafe" },
         [PSCustomObject]@{ Category = 'UDP URO/USO & TCP RSC Off';      Ok = $udpOk;    Detail = "UDP URO Off:$uroOff | USO Off:$usoOff | TCP RSC Off:$rscOff" },
         [PSCustomObject]@{ Category = 'TCP NoDelay & Fast DNS (Opt.)';  Ok = $dnsTcpOk; Detail = "TcpAckFreq/NoDelay=1:$noDelayOk (TCP-only, minimal) | Cloudflare 1.1.1.1:$dnsCfOk" },
-        [PSCustomObject]@{ Category = 'OS Fine-Tuning (PC-Dependent)';  Ok = $osOk;     Detail = "AFD=1500:$($afdReg.FastSendDatagramThreshold -eq 1500) | MMCSS:$ntiOff | Timer:$($kernReg.GlobalTimerResolutionRequests -eq 1) | ASPM/USB=0:$($aspmZero -and $usbZero)" },
+        [PSCustomObject]@{ Category = 'Network Throttling, P2P & AFD';  Ok = $netRegOk; Detail = "UpdateP2P Off:$($doReg.DODownloadMode -eq 0) | NetThrottleOff:$ntiOff | AFD=1500:$($afdReg.FastSendDatagramThreshold -eq 1500)" },
         [PSCustomObject]@{ Category = 'Pre-Change Defaults Snapshot';   Ok = $hasBak;   Detail = $(if ($hasBak) { "Saved at original_machine_defaults.json (1-Click Restore ready)" } else { "Will auto-scan & save before first change" }) }
     )
     $passed = @($checklist | Where-Object { $_.Ok }).Count
@@ -682,7 +677,7 @@ function Invoke-OneClickOptimizeAction(
     }
 
     if ($opt.UdpAfdMmcss) {
-        Write-AppLog "Applying UDP URO/USO off, TCP RSC off, Update P2P off, AC ASPM/USB=0 & optional fine-tuning keys..." $LogQueue
+        Write-AppLog "Applying network-only OS stack: UDP URO/USO off, TCP RSS on/RSC off, Update P2P off, NetBIOS off & network throttling/AFD/TcpNoDelay..." $LogQueue
         netsh int tcp set global rss=enabled | Out-Null
         netsh int tcp set global rsc=disabled | Out-Null
         netsh int udp set global uro=disabled | Out-Null
@@ -708,33 +703,16 @@ function Invoke-OneClickOptimizeAction(
         Set-ItemProperty -Path $afdPath -Name 'FastSendDatagramThreshold' -Value 1500 -Type DWord -ErrorAction SilentlyContinue
         Set-ItemProperty -Path $afdPath -Name 'FastCopyReceiveThreshold'  -Value 1500 -Type DWord -ErrorAction SilentlyContinue
 
-        # Low/minimal impact, PC-dependent: MMCSS multimedia throttling safeguard & legacy game task priority
+        # Strictly the network throttling safeguard inside MMCSS (non-network GPU/CPU/Power tweaks live in WinCS2Lab)
         $mmcssPath = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile'
         if (Test-Path $mmcssPath) {
             Set-ItemProperty -Path $mmcssPath -Name 'NetworkThrottlingIndex' -Value ([uint32]0xFFFFFFFF) -Type DWord -ErrorAction SilentlyContinue
-            Set-ItemProperty -Path $mmcssPath -Name 'SystemResponsiveness'   -Value 10 -Type DWord -ErrorAction SilentlyContinue
         }
-        $gamesPath = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile\Tasks\Games'
-        if (Test-Path $gamesPath) {
-            Set-ItemProperty -Path $gamesPath -Name 'GPU Priority'        -Value 8      -Type DWord  -ErrorAction SilentlyContinue
-            Set-ItemProperty -Path $gamesPath -Name 'Priority'            -Value 6      -Type DWord  -ErrorAction SilentlyContinue
-            Set-ItemProperty -Path $gamesPath -Name 'Scheduling Category' -Value 'High' -Type String -ErrorAction SilentlyContinue
-            Set-ItemProperty -Path $gamesPath -Name 'SFIO Priority'       -Value 'High' -Type String -ErrorAction SilentlyContinue
-        }
+
+        # Stops Windows Update background P2P uploads from saturating uplink mid-match
         $doPath = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization'
         if (-not (Test-Path $doPath)) { New-Item -Path $doPath -Force -ErrorAction SilentlyContinue | Out-Null }
         Set-ItemProperty -Path $doPath -Name 'DODownloadMode' -Value 0 -Type DWord -ErrorAction SilentlyContinue
-
-        # Low/minimal impact, PC-dependent: prevents EcoQoS power throttling & keeps global timer resolution requests consistent
-        $ptPath = 'HKLM:\SYSTEM\CurrentControlSet\Control\Power\PowerThrottling'
-        if (-not (Test-Path $ptPath)) { New-Item -Path $ptPath -Force -ErrorAction SilentlyContinue | Out-Null }
-        Set-ItemProperty -Path $ptPath -Name 'PowerThrottlingOff' -Value 1 -Type DWord -ErrorAction SilentlyContinue
-
-        $kernPath = 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\kernel'
-        if (Test-Path $kernPath) { Set-ItemProperty -Path $kernPath -Name 'GlobalTimerResolutionRequests' -Value 1 -Type DWord -ErrorAction SilentlyContinue }
-        & powercfg.exe /setacvalueindex SCHEME_CURRENT SUB_PCIEXPRESS ASPM 0 2>$null
-        & powercfg.exe /setacvalueindex SCHEME_CURRENT 2a737441-1930-4402-8d77-b2bebba308a3 48e6b7a6-50f5-4782-a5d4-53bb8f07e226 0 2>$null
-        & powercfg.exe /setactive SCHEME_CURRENT 2>$null
     }
 
     if ($opt.CloudflareDns) {
@@ -913,7 +891,7 @@ function Invoke-RestoreSavedDefaultsAction([object]$LogQueue = $null) {
 $script:WpfXaml = @"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="WinJitterLab v4.1 - CS2 &amp; FACEIT Bufferbloat Telemetry, Regional Map &amp; Live Network Auditor"
+        Title="WinJitterLab v4.2 - CS2 &amp; FACEIT Bufferbloat Telemetry, Regional Map &amp; Network-Only Optimizer"
         Width="1220" Height="800" MinWidth="1020" MinHeight="680"
         WindowStartupLocation="CenterScreen"
         Background="#09090B" Foreground="#F4F4F5" FontFamily="Segoe UI">
@@ -1003,7 +981,7 @@ $script:WpfXaml = @"
                 <StackPanel Grid.Column="0" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <TextBlock Text="WinJitterLab" FontSize="21" FontWeight="Bold" Foreground="#F4F4F5"/>
-                        <TextBlock Text=" v4.1" FontSize="12" Foreground="#818CF8" FontWeight="SemiBold" VerticalAlignment="Bottom" Margin="5,0,10,3"/>
+                        <TextBlock Text=" v4.2" FontSize="12" Foreground="#818CF8" FontWeight="SemiBold" VerticalAlignment="Bottom" Margin="5,0,10,3"/>
                         <Border x:Name="AdminBadge" Background="#18181B" BorderBrush="#27272A" BorderThickness="1" CornerRadius="6" Padding="8,2" Margin="0,0,6,0" VerticalAlignment="Center">
                             <TextBlock x:Name="AdminBadgeText" Text="CHECKING..." FontSize="10.5" FontWeight="Bold" Foreground="#A1A1AA"/>
                         </Border>
@@ -1450,8 +1428,8 @@ $script:CustomizeXaml = @"
                     <CheckBox x:Name="OptTcpBbr2Pacing" Content="Safe Windows 11 BBRv2 + Kernel Pacing (always) + Loopback Fix" Style="{StaticResource OptChk}"/>
                     <TextBlock Text="Disables IPv4/IPv6 loopbacklargemtu first (protects Steam &amp; Discord), runs 6 live loopback tests &amp; auto-rolls back if any fail." Style="{StaticResource OptSub}"/>
 
-                    <CheckBox x:Name="OptUdpAfdMmcss" Content="UDP URO/USO Off, Update P2P Off, ASPM/USB=0 &amp; OS Fine-Tuning" Style="{StaticResource OptChk}"/>
-                    <TextBlock Text="Disables UDP URO/USO, TCP RSC &amp; Update P2P, sets AC ASPM/USB=0, plus low/PC-dependent edge-case keys (AFD, MMCSS, TcpNoDelay, Timer). Uncheck to skip." Style="{StaticResource OptSub}"/>
+                    <CheckBox x:Name="OptUdpAfdMmcss" Content="UDP URO/USO Off, TCP RSC Off, Update P2P Off &amp; Network Stack Keys" Style="{StaticResource OptChk}"/>
+                    <TextBlock Text="Network-only OS stack: UDP URO/USO off, TCP RSS on/RSC off, legacy tunnels/NetBIOS off, Windows Update P2P off, NetworkThrottlingIndex off, plus minimal/PC-dependent AFD &amp; TcpNoDelay keys." Style="{StaticResource OptSub}"/>
 
                     <CheckBox x:Name="OptCloudflareDns" Content="Cloudflare IPv4 &amp; IPv6 DNS (1.1.1.1 / 1.0.0.1)" Style="{StaticResource OptChk}"/>
                     <TextBlock Text="Fast low-latency DNS on Ethernet (uncheck if you use Pi-hole, NextDNS, or custom ISP DNS)." Style="{StaticResource OptSub}" Margin="22,0,0,2"/>
@@ -2757,7 +2735,7 @@ function Start-WinJitterLabGui {
     $win.Add_Closing({ $state.Cancel = $true; $timer.Stop() })
 
     if ($TestGuiLoad) {
-        Write-Host "WPF v4.1 Full Init (Obsidian/Zinc UI + Live 9-Point Network Auditor + Customize Modal + 60Hz Interpolated Waveform): PASS!"
+        Write-Host "WPF v4.2 Full Init (Obsidian/Zinc UI + Pure Network-Only Optimizer + Live 9-Point Network Auditor + 60Hz Interpolated Waveform): PASS!"
         $win.Close()
         return
     }
