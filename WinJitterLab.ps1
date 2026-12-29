@@ -737,7 +737,7 @@ function Invoke-RestoreSavedDefaultsAction {
 $script:WpfXaml = @"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="WinJitterLab v3.3 - Tactical CS2 &amp; FACEIT Telemetry, Regional Map &amp; Bufferbloat Lab"
+        Title="WinJitterLab v3.4 - Tactical CS2 &amp; FACEIT Telemetry, Regional Map &amp; Bufferbloat Lab"
         Width="1120" Height="740" MinWidth="940" MinHeight="640"
         WindowStartupLocation="CenterScreen"
         Foreground="#F8FAFC" FontFamily="Segoe UI">
@@ -860,7 +860,7 @@ $script:WpfXaml = @"
                 <StackPanel Grid.Column="0" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <TextBlock Text="WinJitterLab" FontSize="20" FontWeight="Bold" Foreground="#38BDF8"/>
-                        <TextBlock Text=" v3.3" FontSize="12" Foreground="#64748B" VerticalAlignment="Bottom" Margin="4,0,10,2"/>
+                        <TextBlock Text=" v3.4" FontSize="12" Foreground="#64748B" VerticalAlignment="Bottom" Margin="4,0,10,2"/>
                         <Border x:Name="AdminBadge" Background="#1E293B" CornerRadius="6" Padding="7,2" VerticalAlignment="Center">
                             <TextBlock x:Name="AdminBadgeText" Text="CHECKING..." FontSize="10" FontWeight="Bold" Foreground="#94A3B8"/>
                         </Border>
@@ -1022,7 +1022,7 @@ $script:WpfXaml = @"
 
                     <!-- Graph Header -->
                     <DockPanel Grid.Row="1" Margin="0,0,0,5">
-                        <TextBlock Text="60Hz REAL-TIME PING &amp; JITTER WAVEFORM" FontSize="10" FontWeight="Bold" Foreground="#94A3B8" VerticalAlignment="Center"/>
+                        <TextBlock Text="60Hz INTERPOLATED PING &amp; JITTER WAVEFORM (5Hz CLEAN ICMP)" FontSize="10" FontWeight="Bold" Foreground="#94A3B8" VerticalAlignment="Center"/>
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                             <Rectangle Width="11" Height="2.5" Fill="#38BDF8" RadiusX="1" RadiusY="1" VerticalAlignment="Center" Margin="0,0,4,0"/>
                             <TextBlock Text="Ping" FontSize="10.5" Foreground="#CBD5E1" Margin="0,0,10,0"/>
@@ -2042,10 +2042,17 @@ function Start-WinJitterLabGui {
         }
     }
 
-    # --- 60Hz (16ms) Smooth UI + Animated Route Map Timer ---
+    # --- 60Hz (16ms) Smooth Interpolated UI + 60 FPS Oscilloscope + Animated Route Map Timer ---
     $timer = New-Object System.Windows.Threading.DispatcherTimer
     $timer.Interval = [TimeSpan]::FromMilliseconds(16)
-    $uiAnim = @{ Populated = $false; Dl = 0.0; Ul = 0.0; YMax = 20.0 }
+    $uiAnim = @{
+        Dl = 0.0; Ul = 0.0; YMax = 20.0
+        Ping = $null; Jit = $null; Rfc = $null
+        LastCount = 0; TipFrac = 1.0; LastMode = 'IDLE'
+        MonActive = $false; VisP = 0.0; VisJ = 0.0
+        MonBufP = (New-Object System.Collections.Generic.List[double])
+        MonBufJ = (New-Object System.Collections.Generic.List[double])
+    }
 
     $timer.Add_Tick({
         $ctl.TxtPublicIp.Text = $state.PublicIp; $ctl.TxtIsp.Text = $state.Isp; $ctl.TxtEdge.Text = $state.Edge; $ctl.TxtNic.Text = $state.NicText
@@ -2075,8 +2082,22 @@ function Start-WinJitterLabGui {
         $ctl.TxtDlMbps.Text = ("{0:F1}" -f $uiAnim.Dl); $ctl.BarDl.Value = [Math]::Min(1200,[Math]::Max(0,$uiAnim.Dl)); $ctl.TxtDlBloat.Text = $state.DlBloatText
         $ctl.TxtUlMbps.Text = ("{0:F1}" -f $uiAnim.Ul); $ctl.BarUl.Value = [Math]::Min(1200,[Math]::Max(0,$uiAnim.Ul)); $ctl.TxtUlBloat.Text = $state.UlBloatText
 
-        if ($null -ne $state.LivePing) { $ctl.TxtLivePing.Text = ("{0:F1}" -f $state.LivePing) }
-        if ($null -ne $state.AvgJit)   { $ctl.TxtLiveJitter.Text = ("Jitter: {0:F2} ms  |  RFC: {1:F2} ms" -f $state.AvgJit, $state.RfcJit) }
+        # 60Hz smooth numeric interpolation (real stats underneath stay 100% raw ICMP)
+        if ($null -ne $state.LivePing) {
+            if ($null -eq $uiAnim.Ping) { $uiAnim.Ping = [double]$state.LivePing }
+            else { $uiAnim.Ping = $uiAnim.Ping + ([double]$state.LivePing - $uiAnim.Ping) * 0.22 }
+            if (-not $state.Running -and [Math]::Abs([double]$state.LivePing - $uiAnim.Ping) -lt 0.03) { $uiAnim.Ping = [double]$state.LivePing }
+            $ctl.TxtLivePing.Text = ("{0:F1}" -f $uiAnim.Ping)
+        }
+        if ($null -ne $state.AvgJit) {
+            if ($null -eq $uiAnim.Jit) { $uiAnim.Jit = [double]$state.AvgJit; $uiAnim.Rfc = [double]$state.RfcJit }
+            else {
+                $uiAnim.Jit = $uiAnim.Jit + ([double]$state.AvgJit - $uiAnim.Jit) * 0.22
+                $uiAnim.Rfc = $uiAnim.Rfc + ([double]$state.RfcJit - $uiAnim.Rfc) * 0.22
+            }
+            if (-not $state.Running -and [Math]::Abs([double]$state.AvgJit - $uiAnim.Jit) -lt 0.01) { $uiAnim.Jit = [double]$state.AvgJit; $uiAnim.Rfc = [double]$state.RfcJit }
+            $ctl.TxtLiveJitter.Text = ("Jitter: {0:F2} ms  |  RFC: {1:F2} ms" -f $uiAnim.Jit, $uiAnim.Rfc)
+        }
         $ctl.TxtPingRange.Text = $state.RangeText
 
         $hasIdleSplit = ($state.UnloadedSent -gt 0)
@@ -2133,13 +2154,51 @@ function Start-WinJitterLabGui {
         # Redraw Percentile Whisker Strip when updated
         if ($state.DistDirty) { & $drawDistStrip; $state.DistDirty = $false }
 
-        # Redraw 60Hz Dual-Line Telemetry Graph
+        # Redraw 60Hz Interpolated Dual-Line Telemetry Graph (5Hz clean ICMP -> 60 FPS visual rendering)
         $w = $canvas.ActualWidth; $h = $canvas.ActualHeight
         if ($w -gt 40 -and $h -gt 40) {
             $pings = @($state.PingHistory.ToArray()); $jits = @($state.JitterHistory.ToArray()); $phases = @($state.PhaseHistory.ToArray())
+
+            # Detect mode transitions for 60 FPS oscilloscope buffer
+            if ($state.Mode -eq 'MONITOR') {
+                if ($uiAnim.LastMode -ne 'MONITOR') {
+                    $uiAnim.MonBufP.Clear(); $uiAnim.MonBufJ.Clear()
+                    $uiAnim.MonActive = $true
+                    if ($pings.Count -gt 0) { $uiAnim.VisP = [double]$pings[-1]; $uiAnim.VisJ = [double]$jits[-1] }
+                }
+                if ($pings.Count -gt 0) {
+                    $tgtP = [double]$pings[-1]
+                    $tgtJ = if ($jits.Count -gt 0) { [double]$jits[-1] } else { 0.0 }
+                    if ($uiAnim.MonBufP.Count -eq 0) { $uiAnim.VisP = $tgtP; $uiAnim.VisJ = $tgtJ }
+                    else {
+                        $uiAnim.VisP = $uiAnim.VisP + ($tgtP - $uiAnim.VisP) * 0.24
+                        $uiAnim.VisJ = $uiAnim.VisJ + ($tgtJ - $uiAnim.VisJ) * 0.24
+                    }
+                    $uiAnim.MonBufP.Add($uiAnim.VisP); $uiAnim.MonBufJ.Add($uiAnim.VisJ)
+                    while ($uiAnim.MonBufP.Count -gt 360) { $uiAnim.MonBufP.RemoveAt(0); $uiAnim.MonBufJ.RemoveAt(0) }
+                }
+            } elseif ($state.Mode -eq 'FULL') {
+                if ($uiAnim.MonActive) { $uiAnim.MonBufP.Clear(); $uiAnim.MonBufJ.Clear(); $uiAnim.MonActive = $false }
+                if ($pings.Count -ne $uiAnim.LastCount) {
+                    $uiAnim.TipFrac = if ($pings.Count -gt $uiAnim.LastCount) { 0.0 } else { 1.0 }
+                    $uiAnim.LastCount = $pings.Count
+                } else {
+                    $uiAnim.TipFrac = [Math]::Min(1.0, $uiAnim.TipFrac + 0.09)
+                }
+            } else {
+                $uiAnim.TipFrac = 1.0
+            }
+            $uiAnim.LastMode = $state.Mode
+
+            $useMonBuf = ($uiAnim.MonActive -and $uiAnim.MonBufP.Count -ge 2)
             $peak = 16.0
-            foreach ($v in $pings) { if ($v -gt $peak) { $peak = $v } }
-            foreach ($v in $jits)  { if ($v -gt $peak) { $peak = $v } }
+            if ($useMonBuf) {
+                foreach ($v in $uiAnim.MonBufP) { if ($v -gt $peak) { $peak = $v } }
+                foreach ($v in $uiAnim.MonBufJ) { if ($v -gt $peak) { $peak = $v } }
+            } else {
+                foreach ($v in $pings) { if ($v -gt $peak) { $peak = $v } }
+                foreach ($v in $jits)  { if ($v -gt $peak) { $peak = $v } }
+            }
             $targetYMax = [Math]::Ceiling(($peak * 1.15) / 5.0) * 5.0
             $uiAnim.YMax = $uiAnim.YMax + ($targetYMax - $uiAnim.YMax) * 0.16
             $yMax = [Math]::Max(10.0, $uiAnim.YMax)
@@ -2153,8 +2212,34 @@ function Start-WinJitterLabGui {
                 $gridLabels[$g].Text = ("{0,3}ms" -f [int][Math]::Round($yMax * $g / 4.0))
                 [Windows.Controls.Canvas]::SetLeft($gridLabels[$g], 2); [Windows.Controls.Canvas]::SetTop($gridLabels[$g], $y - 6.5)
             }
-            if ($pings.Count -ge 2) {
-                $spanPts = if ($state.Mode -eq 'MONITOR') { 119.0 } else { [Math]::Max(30.0, [double]($pings.Count - 1)) }
+
+            if ($useMonBuf) {
+                # 60 FPS Continuous Oscilloscope Scroll (360 smooth interpolated frames = 6s window)
+                foreach ($rObj in @($phaseRect1,$phaseRect2,$phaseRect3)) { $rObj.Visibility = 'Collapsed' }
+                $cnt = $uiAnim.MonBufP.Count
+                $stepX = $plotW / 359.0
+                $pLinePts = New-Object Windows.Media.PointCollection; $pAreaPts = New-Object Windows.Media.PointCollection
+                $jLinePts = New-Object Windows.Media.PointCollection; $jAreaPts = New-Object Windows.Media.PointCollection
+                $pAreaPts.Add((New-Object Windows.Point($padL, $baseY))); $jAreaPts.Add((New-Object Windows.Point($padL, $baseY)))
+                $lastX = $padL; $lastPy = $baseY; $lastJy = $baseY
+                for ($i = 0; $i -lt $cnt; $i++) {
+                    $x = $padL + ($i * $stepX)
+                    $pv = [Math]::Min($yMax, [Math]::Max(0.0, $uiAnim.MonBufP[$i])); $py = $baseY - (($pv / $yMax) * $plotH)
+                    $ptP = New-Object Windows.Point($x, $py); $pLinePts.Add($ptP); $pAreaPts.Add($ptP)
+                    $jv = [Math]::Min($yMax, [Math]::Max(0.0, $uiAnim.MonBufJ[$i])); $jy = $baseY - (($jv / $yMax) * $plotH)
+                    $ptJ = New-Object Windows.Point($x, $jy); $jLinePts.Add($ptJ); $jAreaPts.Add($ptJ)
+                    $lastX = $x; $lastPy = $py; $lastJy = $jy
+                }
+                $pAreaPts.Add((New-Object Windows.Point($lastX, $baseY))); $jAreaPts.Add((New-Object Windows.Point($lastX, $baseY)))
+                $pingLine.Points = $pLinePts; $pingArea.Points = $pAreaPts; $jitLine.Points = $jLinePts; $jitArea.Points = $jAreaPts
+                $pingDot.Visibility = 'Visible'; $jitDot.Visibility = 'Visible'
+                [Windows.Controls.Canvas]::SetLeft($pingDot, $lastX - 3.5); [Windows.Controls.Canvas]::SetTop($pingDot, $lastPy - 3.5)
+                [Windows.Controls.Canvas]::SetLeft($jitDot,  $lastX - 2.75); [Windows.Controls.Canvas]::SetTop($jitDot, $lastJy - 2.75)
+            } elseif ($pings.Count -ge 2) {
+                # 60 FPS Smooth Catmull-Rom Spline + Animated Live Tip for 3-Phase Full Test
+                $nPts = $pings.Count
+                $effCount = if ($state.Mode -eq 'FULL' -and $nPts -ge 2) { ($nPts - 2.0) + $uiAnim.TipFrac } else { [double]($nPts - 1) }
+                $spanPts = [Math]::Max(30.0, $effCount)
                 $stepX = $plotW / $spanPts
                 $rectMap = @{ 1 = $phaseRect1; 2 = $phaseRect2; 3 = $phaseRect3 }
                 foreach ($phaseId in @(1,2,3)) {
@@ -2162,7 +2247,7 @@ function Start-WinJitterLabGui {
                     for ($i = 0; $i -lt $phases.Count; $i++) { if ([int]$phases[$i] -eq $phaseId) { if ($fI -lt 0) { $fI = $i }; $lI = $i } }
                     $rObj = $rectMap[$phaseId]
                     if ($fI -ge 0 -and $lI -gt $fI) {
-                        $x1 = $padL + ($fI * $stepX); $x2 = $padL + ($lI * $stepX)
+                        $x1 = $padL + ($fI * $stepX); $x2 = $padL + ([Math]::Min([double]$lI, $effCount) * $stepX)
                         $rObj.Visibility = 'Visible'; $rObj.Width = [Math]::Max(1, $x2 - $x1); $rObj.Height = $plotH
                         [Windows.Controls.Canvas]::SetLeft($rObj, $x1); [Windows.Controls.Canvas]::SetTop($rObj, $padT)
                     } else { $rObj.Visibility = 'Collapsed' }
@@ -2171,14 +2256,30 @@ function Start-WinJitterLabGui {
                 $jLinePts = New-Object Windows.Media.PointCollection; $jAreaPts = New-Object Windows.Media.PointCollection
                 $pAreaPts.Add((New-Object Windows.Point($padL, $baseY))); $jAreaPts.Add((New-Object Windows.Point($padL, $baseY)))
                 $lastX = $padL; $lastPy = $baseY; $lastJy = $baseY
-                for ($i = 0; $i -lt $pings.Count; $i++) {
-                    $x = $padL + ($i * $stepX)
-                    $pv = [Math]::Min($yMax, [Math]::Max(0.0, [double]$pings[$i])); $py = $baseY - (($pv / $yMax) * $plotH)
-                    $ptP = New-Object Windows.Point($x, $py); $pLinePts.Add($ptP); $pAreaPts.Add($ptP)
-                    $jv = if ($i -lt $jits.Count) { [Math]::Min($yMax, [Math]::Max(0.0, [double]$jits[$i])) } else { 0.0 }
-                    $jy = $baseY - (($jv / $yMax) * $plotH)
-                    $ptJ = New-Object Windows.Point($x, $jy); $jLinePts.Add($ptJ); $jAreaPts.Add($ptJ)
-                    $lastX = $x; $lastPy = $py; $lastJy = $jy
+                $subSteps = 4
+                for ($i = 0; $i -lt ($nPts - 1); $i++) {
+                    $isLastSeg = ($i -eq ($nPts - 2))
+                    $p0 = [double]$pings[[Math]::Max(0, $i - 1)]; $p1 = [double]$pings[$i]
+                    $p2 = [double]$pings[$i + 1]; $p3 = [double]$pings[[Math]::Min($nPts - 1, $i + 2)]
+                    $j0 = if ($jits.Count -gt 0) { [double]$jits[[Math]::Max(0, $i - 1)] } else { 0.0 }
+                    $j1 = if ($i -lt $jits.Count) { [double]$jits[$i] } else { 0.0 }
+                    $j2 = if (($i + 1) -lt $jits.Count) { [double]$jits[$i + 1] } else { 0.0 }
+                    $j3 = if ($jits.Count -gt 0) { [double]$jits[[Math]::Min($jits.Count - 1, $i + 2)] } else { 0.0 }
+
+                    $maxT = if ($isLastSeg -and $state.Mode -eq 'FULL') { $uiAnim.TipFrac } else { 1.0 }
+                    $sStart = if ($i -eq 0) { 0 } else { 1 }
+                    for ($s = $sStart; $s -le $subSteps; $s++) {
+                        $t = ($s / [double]$subSteps) * $maxT
+                        $t2 = $t * $t; $t3 = $t2 * $t
+                        $pvRaw = 0.5 * ((2.0*$p1) + (-$p0 + $p2)*$t + (2.0*$p0 - 5.0*$p1 + 4.0*$p2 - $p3)*$t2 + (-$p0 + 3.0*$p1 - 3.0*$p2 + $p3)*$t3)
+                        $jvRaw = 0.5 * ((2.0*$j1) + (-$j0 + $j2)*$t + (2.0*$j0 - 5.0*$j1 + 4.0*$j2 - $j3)*$t2 + (-$j0 + 3.0*$j1 - 3.0*$j2 + $j3)*$t3)
+                        $x  = $padL + (($i + $t) * $stepX)
+                        $pv = [Math]::Min($yMax, [Math]::Max(0.0, $pvRaw)); $py = $baseY - (($pv / $yMax) * $plotH)
+                        $jv = [Math]::Min($yMax, [Math]::Max(0.0, $jvRaw)); $jy = $baseY - (($jv / $yMax) * $plotH)
+                        $ptP = New-Object Windows.Point($x, $py); $pLinePts.Add($ptP); $pAreaPts.Add($ptP)
+                        $ptJ = New-Object Windows.Point($x, $jy); $jLinePts.Add($ptJ); $jAreaPts.Add($ptJ)
+                        $lastX = $x; $lastPy = $py; $lastJy = $jy
+                    }
                 }
                 $pAreaPts.Add((New-Object Windows.Point($lastX, $baseY))); $jAreaPts.Add((New-Object Windows.Point($lastX, $baseY)))
                 $pingLine.Points = $pLinePts; $pingArea.Points = $pAreaPts; $jitLine.Points = $jLinePts; $jitArea.Points = $jAreaPts
@@ -2197,7 +2298,7 @@ function Start-WinJitterLabGui {
     $win.Add_Closing({ $state.Cancel = $true; $timer.Stop() })
 
     if ($TestGuiLoad) {
-        Write-Host "WPF v3.3 Full Init (Regional Auto-Zoom Map + FACEIT/Valve Filters + Idle/Load Loss Split + 5Hz ICMP / 60Hz UI): PASS!"
+        Write-Host "WPF v3.4 Full Init (60Hz Interpolated Oscilloscope + Catmull-Rom Spline + 5Hz Clean ICMP + FACEIT/Valve Regional Map): PASS!"
         $win.Close()
         return
     }
