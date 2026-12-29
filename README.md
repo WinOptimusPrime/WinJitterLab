@@ -93,8 +93,9 @@ Auto-detects your active wired Ethernet adapter **regardless of adapter name or 
 
 ---
 
-## Honest Engineering Notes (CS2 Upload Jitter & Hardware Limits)
+## Honest Engineering Notes (BBRv2, Browser Tests & Fiber Limits)
 
+- **Why Waveform / browser tests can look inconsistent with Windows 11 BBRv2:** Browser-based bufferbloat sites like Waveform run inside JavaScript / browser HTTP2 layers rather than direct native sockets — adding browser scheduling/GC jitter and occasionally triggering a Windows 11 `BBR2` browser-upload quirk (showing ~3–15 Mbps upload on Waveform even while native multi-stream tests and Speedtest.net run at full **800–900+ Mbps**). **WinJitterLab** bypasses browser overhead completely using a native compiled C# async `HttpClient` engine + QPC sub-millisecond ICMP probing against your actual closest gaming relays, which is why **Safe BBRv2 + Kernel Pacing (`always`)** stays the default in `1-Click Optimize` for the lowest overall jitter. *(If you ever want to revert to stock Windows `CUBIC`, click **`Restore`** anytime.)*
 - **Why CS2 can still show `↑1–2 ms` upload jitter on fiber (`↓0 ms` download):** Residential **GPON / XGS-PON** fiber uses shared TDMA upstream scheduling (DBA), which adds an unavoidable ~1–2 ms polling window between your fiber ONT and ISP Hop 2. WinJitterLab automatically detects and flags this PON DBA signature so you don't waste hours chasing ISP fiber physics in Windows.
 - **When you still need an SQM router:** If multiple devices in your house saturate upload/download simultaneously while you play CS2, only a router running **OpenWrt CAKE / FQ-CoDel SQM** (e.g., GL.iNet Flint 2 or an x86 mini-PC) can enforce network-wide `+0 ms / +0 ms` Grade A+ isolation across all devices.
 
