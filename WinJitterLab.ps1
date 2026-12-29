@@ -2129,10 +2129,10 @@ function Start-WinJitterLabGui {
                 $spanPts = if ($state.Mode -eq 'MONITOR') { 119.0 } else { [Math]::Max(30.0, [double]($pings.Count - 1)) }
                 $stepX = $plotW / $spanPts
                 $rectMap = @{ 1 = $phaseRect1; 2 = $phaseRect2; 3 = $phaseRect3 }
-                foreach ($pId in @(1,2,3)) {
+                foreach ($phaseId in @(1,2,3)) {
                     $fI = -1; $lI = -1
-                    for ($i = 0; $i -lt $phases.Count; $i++) { if ([int]$phases[$i] -eq $pId) { if ($fI -lt 0) { $fI = $i }; $lI = $i } }
-                    $rObj = $rectMap[$pId]
+                    for ($i = 0; $i -lt $phases.Count; $i++) { if ([int]$phases[$i] -eq $phaseId) { if ($fI -lt 0) { $fI = $i }; $lI = $i } }
+                    $rObj = $rectMap[$phaseId]
                     if ($fI -ge 0 -and $lI -gt $fI) {
                         $x1 = $padL + ($fI * $stepX); $x2 = $padL + ($lI * $stepX)
                         $rObj.Visibility = 'Visible'; $rObj.Width = [Math]::Max(1, $x2 - $x1); $rObj.Height = $plotH
