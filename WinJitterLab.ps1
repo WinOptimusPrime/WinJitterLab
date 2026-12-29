@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     WinJitterLab v1.1.0 - Visual Live Bufferbloat, Sub-ms Jitter, Packet Loss & Network Optimizer
     Run directly from PowerShell:
@@ -283,7 +283,7 @@ function Invoke-SafeBbr2Action {
         netsh int tcp set supplemental Template=InternetCustom CongestionProvider=cubic | Out-Null
         netsh int ipv4 set global loopbacklargemtu=enable | Out-Null
         netsh int ipv6 set global loopbacklargemtu=enable | Out-Null
-        return "[ROLLBACK] Loopback stress test failed — automatically reverted to CUBIC to protect Steam/localhost apps."
+        return "[ROLLBACK] Loopback stress test failed - automatically reverted to CUBIC to protect Steam/localhost apps."
     }
     return "[OK] Safe BBRv2 + Kernel Pacing=always active! All 6 IPv4/IPv6 loopback stress tests PASSED (zero disconnect)."
 }
@@ -352,7 +352,7 @@ function Invoke-FactoryRevertAction {
         netsh int ipv6 set global loopbacklargemtu=enable | Out-Null
         netsh int udp set global uro=enabled | Out-Null
         netsh int udp set global uso=enabled | Out-Null
-        return "[OK] No backup file found — reset Windows TCP/UDP stack to factory defaults."
+        return "[OK] No backup file found - reset Windows TCP/UDP stack to factory defaults."
     }
     $bak = Get-Content -Path $script:BackupPath -Raw | ConvertFrom-Json
     $nicName = $bak.NicName
@@ -564,7 +564,7 @@ $script:WpfXaml = @"
                         <TextBlock x:Name="TxtLossPct" Text="0.0%" FontSize="32" FontWeight="Bold" Foreground="#10B981" FontFamily="Consolas"/>
                         <TextBlock x:Name="TxtLossCounts" Text="  (0 / 0)" FontSize="12" Foreground="#6B7280" VerticalAlignment="Bottom" Margin="2,0,0,6"/>
                     </StackPanel>
-                    <TextBlock x:Name="TxtPhase" Text="IDLE — Ready to test" FontSize="11.5" Foreground="#22D3EE" FontWeight="SemiBold"/>
+                    <TextBlock x:Name="TxtPhase" Text="IDLE - Ready to test" FontSize="11.5" Foreground="#22D3EE" FontWeight="SemiBold"/>
                     <TextBlock x:Name="TxtTargetLabel" Text="Target: Auto-selecting closest..." FontSize="11" Foreground="#9CA3AF" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"/>
                 </StackPanel>
             </Border>
@@ -752,7 +752,7 @@ function Start-WinJitterLabGui {
         Cancel         = $false
         LoopEnabled    = $false
         RunCount       = 0
-        Phase          = 'IDLE — Ready to test'
+        Phase          = 'IDLE - Ready to test'
         PublicIp       = 'Detecting...'
         Isp            = 'Detecting...'
         Edge           = 'Detecting...'
@@ -1195,20 +1195,20 @@ function Start-WinJitterLabGui {
             if ($S.LinkSpeed -match '2\.5 Gbps|5 Gbps|10 Gbps' -and $S.DlMbps -gt 950 -and $S.DlMbps -lt 1300) {
                 $notes.Add(("Download bloat (+{0:F0} ms P95) is inside ISP BNG! Try '1G / 2.5G Toggle' to bypass ISP BNG." -f $dlP95Bloat))
             } else {
-                $notes.Add(("Download bloat (+{0:F0} ms P95) is inside your ISP/router — an OpenWrt CAKE SQM router fixes it permanently." -f $dlP95Bloat))
+                $notes.Add(("Download bloat (+{0:F0} ms P95) is inside your ISP/router - an OpenWrt CAKE SQM router fixes it permanently." -f $dlP95Bloat))
             }
         }
         if ($ulGwStats -and $uGwStats -and ($ulGwStats.Med - $uGwStats.Med) -gt 8) {
-            $notes.Add(("Upload bloat (+{0:F1} ms to Router) is inside your PC TX queue — try 'Safe BBRv2 + Pacing'." -f ($ulGwStats.Med - $uGwStats.Med)))
+            $notes.Add(("Upload bloat (+{0:F1} ms to Router) is inside your PC TX queue - try 'Safe BBRv2 + Pacing'." -f ($ulGwStats.Med - $uGwStats.Med)))
         }
         if ($notes.Count -eq 0) {
             $notes.Add(("Clean result! Grade {0}: Unloaded {1:F1} ms, DL +{2:F1} ms @ {3:F0} Mbps, UL +{4:F1} ms @ {5:F0} Mbps, Loss {6:F1}%." -f $S.Grade, $uTargetStats.Med, $dlBloat, $S.DlMbps, $ulBloat, $S.UlMbps, $lossPct))
         }
         $S.Verdict = ($notes -join ' ')
-        $S.Phase   = "${runTag}COMPLETE — Grade $($S.Grade)"
+        $S.Phase   = "${runTag}COMPLETE - Grade $($S.Grade)"
         $S.Footer  = "${runTag}Finished against $($S.TargetName)."
         if ($S.LoopEnabled -and -not $S.Cancel) {
-            $S.Footer = "${runTag}Grade $($S.Grade) — starting next continuous loop pass in 2s..."
+            $S.Footer = "${runTag}Grade $($S.Grade) - starting next continuous loop pass in 2s..."
             for ($w = 0; $w -lt 20; $w++) { if ($S.Cancel -or -not $S.LoopEnabled) { break }; Start-Sleep -Milliseconds 100 }
         }
         } while ($S.LoopEnabled -and -not $S.Cancel)
@@ -1263,7 +1263,7 @@ function Start-WinJitterLabGui {
             } catch { $S.Lost++ }
             Start-Sleep -Milliseconds 50
         }
-        $S.Phase   = 'IDLE — Monitor stopped'
+        $S.Phase   = 'IDLE - Monitor stopped'
         $S.Running = $false
         $S.Mode    = 'IDLE'
     }
