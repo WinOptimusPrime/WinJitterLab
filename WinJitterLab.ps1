@@ -517,34 +517,8 @@ $script:WpfXaml = @"
                 <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
 
-            <!-- Download Card -->
+            <!-- Live Ping & Jitter Card (Left) -->
             <Border Grid.Column="0" Style="{StaticResource Card}">
-                <StackPanel>
-                    <TextBlock Text="DOWNLOAD SPEED" FontSize="10.5" FontWeight="Bold" Foreground="#9CA3AF"/>
-                    <StackPanel Orientation="Horizontal" Margin="0,4,0,4">
-                        <TextBlock x:Name="TxtDlMbps" Text="0.0" FontSize="32" FontWeight="Bold" Foreground="#22D3EE" FontFamily="Consolas"/>
-                        <TextBlock Text=" Mbps" FontSize="13" Foreground="#6B7280" VerticalAlignment="Bottom" Margin="2,0,0,6"/>
-                    </StackPanel>
-                    <ProgressBar x:Name="BarDl" Height="5" Minimum="0" Maximum="1200" Value="0" Background="#1F2937" Foreground="#22D3EE" BorderThickness="0"/>
-                    <TextBlock x:Name="TxtDlBloat" Text="DL Active Bloat: --" FontSize="11.5" Foreground="#9CA3AF" Margin="0,6,0,0"/>
-                </StackPanel>
-            </Border>
-
-            <!-- Upload Card -->
-            <Border Grid.Column="2" Style="{StaticResource Card}">
-                <StackPanel>
-                    <TextBlock Text="UPLOAD SPEED" FontSize="10.5" FontWeight="Bold" Foreground="#9CA3AF"/>
-                    <StackPanel Orientation="Horizontal" Margin="0,4,0,4">
-                        <TextBlock x:Name="TxtUlMbps" Text="0.0" FontSize="32" FontWeight="Bold" Foreground="#A78BFA" FontFamily="Consolas"/>
-                        <TextBlock Text=" Mbps" FontSize="13" Foreground="#6B7280" VerticalAlignment="Bottom" Margin="2,0,0,6"/>
-                    </StackPanel>
-                    <ProgressBar x:Name="BarUl" Height="5" Minimum="0" Maximum="1200" Value="0" Background="#1F2937" Foreground="#A78BFA" BorderThickness="0"/>
-                    <TextBlock x:Name="TxtUlBloat" Text="UL Active Bloat: --" FontSize="11.5" Foreground="#9CA3AF" Margin="0,6,0,0"/>
-                </StackPanel>
-            </Border>
-
-            <!-- Live Ping & Jitter Card -->
-            <Border Grid.Column="4" Style="{StaticResource Card}">
                 <StackPanel>
                     <TextBlock Text="LIVE PING &amp; JITTER" FontSize="10.5" FontWeight="Bold" Foreground="#9CA3AF"/>
                     <StackPanel Orientation="Horizontal" Margin="0,4,0,2">
@@ -556,8 +530,8 @@ $script:WpfXaml = @"
                 </StackPanel>
             </Border>
 
-            <!-- Packet Loss & Phase Card -->
-            <Border Grid.Column="6" Style="{StaticResource Card}">
+            <!-- Packet Loss & Phase Card (Mid-Left) -->
+            <Border Grid.Column="2" Style="{StaticResource Card}">
                 <StackPanel>
                     <TextBlock Text="PACKET LOSS &amp; STATUS" FontSize="10.5" FontWeight="Bold" Foreground="#9CA3AF"/>
                     <StackPanel Orientation="Horizontal" Margin="0,4,0,2">
@@ -566,6 +540,32 @@ $script:WpfXaml = @"
                     </StackPanel>
                     <TextBlock x:Name="TxtPhase" Text="IDLE - Ready to test" FontSize="11.5" Foreground="#22D3EE" FontWeight="SemiBold"/>
                     <TextBlock x:Name="TxtTargetLabel" Text="Target: Auto-selecting closest..." FontSize="11" Foreground="#9CA3AF" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"/>
+                </StackPanel>
+            </Border>
+
+            <!-- Download Card (Mid-Right) -->
+            <Border Grid.Column="4" Style="{StaticResource Card}">
+                <StackPanel>
+                    <TextBlock Text="DOWNLOAD SPEED" FontSize="10.5" FontWeight="Bold" Foreground="#9CA3AF"/>
+                    <StackPanel Orientation="Horizontal" Margin="0,4,0,4">
+                        <TextBlock x:Name="TxtDlMbps" Text="0.0" FontSize="32" FontWeight="Bold" Foreground="#22D3EE" FontFamily="Consolas"/>
+                        <TextBlock Text=" Mbps" FontSize="13" Foreground="#6B7280" VerticalAlignment="Bottom" Margin="2,0,0,6"/>
+                    </StackPanel>
+                    <ProgressBar x:Name="BarDl" Height="5" Minimum="0" Maximum="1200" Value="0" Background="#1F2937" Foreground="#22D3EE" BorderThickness="0"/>
+                    <TextBlock x:Name="TxtDlBloat" Text="DL Active Bloat: --" FontSize="11.5" Foreground="#9CA3AF" Margin="0,6,0,0"/>
+                </StackPanel>
+            </Border>
+
+            <!-- Upload Card (Far Right) -->
+            <Border Grid.Column="6" Style="{StaticResource Card}">
+                <StackPanel>
+                    <TextBlock Text="UPLOAD SPEED" FontSize="10.5" FontWeight="Bold" Foreground="#9CA3AF"/>
+                    <StackPanel Orientation="Horizontal" Margin="0,4,0,4">
+                        <TextBlock x:Name="TxtUlMbps" Text="0.0" FontSize="32" FontWeight="Bold" Foreground="#A78BFA" FontFamily="Consolas"/>
+                        <TextBlock Text=" Mbps" FontSize="13" Foreground="#6B7280" VerticalAlignment="Bottom" Margin="2,0,0,6"/>
+                    </StackPanel>
+                    <ProgressBar x:Name="BarUl" Height="5" Minimum="0" Maximum="1200" Value="0" Background="#1F2937" Foreground="#A78BFA" BorderThickness="0"/>
+                    <TextBlock x:Name="TxtUlBloat" Text="UL Active Bloat: --" FontSize="11.5" Foreground="#9CA3AF" Margin="0,6,0,0"/>
                 </StackPanel>
             </Border>
         </Grid>
