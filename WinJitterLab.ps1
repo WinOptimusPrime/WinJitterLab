@@ -24,7 +24,7 @@ param(
 )
 
 $ErrorActionPreference = 'Continue'
-$script:Version    = '2.0.0'
+$script:Version    = '2.0.1'
 $script:DataDir    = Join-Path $env:USERPROFILE 'WinJitterLab'
 $script:BackupPath = Join-Path $script:DataDir 'original_machine_defaults.json'
 
@@ -770,8 +770,8 @@ function Invoke-RestoreSavedDefaultsAction {
 $script:WpfXaml = @"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="WinJitterLab v2.0 - CS2 Jitter, Bufferbloat &amp; Cloudflare AIM Speedtest"
-        Width="1200" Height="820" MinWidth="1000" MinHeight="720"
+        Title="WinJitterLab v2.0.1 - CS2 Jitter, Bufferbloat &amp; Cloudflare AIM Speedtest"
+        Width="1060" Height="710" MinWidth="900" MinHeight="620"
         WindowStartupLocation="CenterScreen"
         Foreground="#F8FAFC" FontFamily="Segoe UI">
     <Window.Background>
@@ -892,52 +892,52 @@ $script:WpfXaml = @"
 
                 <StackPanel Grid.Column="0" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <TextBlock Text="WinJitterLab" FontSize="22" FontWeight="Bold" Foreground="#38BDF8"/>
-                        <TextBlock Text=" v2.0" FontSize="12.5" Foreground="#64748B" VerticalAlignment="Bottom" Margin="5,0,12,2"/>
-                        <Border x:Name="AdminBadge" Background="#1E293B" CornerRadius="6" Padding="8,2" VerticalAlignment="Center">
-                            <TextBlock x:Name="AdminBadgeText" Text="CHECKING..." FontSize="10.5" FontWeight="Bold" Foreground="#94A3B8"/>
+                        <TextBlock Text="WinJitterLab" FontSize="20" FontWeight="Bold" Foreground="#38BDF8"/>
+                        <TextBlock Text=" v2.0.1" FontSize="12" Foreground="#64748B" VerticalAlignment="Bottom" Margin="4,0,10,2"/>
+                        <Border x:Name="AdminBadge" Background="#1E293B" CornerRadius="6" Padding="7,2" VerticalAlignment="Center">
+                            <TextBlock x:Name="AdminBadgeText" Text="CHECKING..." FontSize="10" FontWeight="Bold" Foreground="#94A3B8"/>
                         </Border>
                     </StackPanel>
-                    <WrapPanel Margin="0,6,0,0">
-                        <TextBlock Text="IP: " Foreground="#64748B" FontSize="12"/>
-                        <TextBlock x:Name="TxtPublicIp" Text="Detecting..." Foreground="#F8FAFC" FontWeight="SemiBold" FontSize="12" Margin="0,0,14,0"/>
-                        <TextBlock Text="ISP: " Foreground="#64748B" FontSize="12"/>
-                        <TextBlock x:Name="TxtIsp" Text="Detecting..." Foreground="#CBD5E1" FontSize="12" Margin="0,0,14,0"/>
-                        <TextBlock Text="Edge: " Foreground="#64748B" FontSize="12"/>
-                        <TextBlock x:Name="TxtEdge" Text="Detecting..." Foreground="#38BDF8" FontWeight="SemiBold" FontSize="12" Margin="0,0,14,0"/>
-                        <TextBlock Text="NIC: " Foreground="#64748B" FontSize="12"/>
-                        <TextBlock x:Name="TxtNic" Text="Detecting..." Foreground="#A78BFA" FontWeight="SemiBold" FontSize="12"/>
+                    <WrapPanel Margin="0,5,0,0">
+                        <TextBlock Text="IP: " Foreground="#64748B" FontSize="11.5"/>
+                        <TextBlock x:Name="TxtPublicIp" Text="Detecting..." Foreground="#F8FAFC" FontWeight="SemiBold" FontSize="11.5" Margin="0,0,12,0"/>
+                        <TextBlock Text="ISP: " Foreground="#64748B" FontSize="11.5"/>
+                        <TextBlock x:Name="TxtIsp" Text="Detecting..." Foreground="#CBD5E1" FontSize="11.5" Margin="0,0,12,0"/>
+                        <TextBlock Text="Edge: " Foreground="#64748B" FontSize="11.5"/>
+                        <TextBlock x:Name="TxtEdge" Text="Detecting..." Foreground="#38BDF8" FontWeight="SemiBold" FontSize="11.5" Margin="0,0,12,0"/>
+                        <TextBlock Text="NIC: " Foreground="#64748B" FontSize="11.5"/>
+                        <TextBlock x:Name="TxtNic" Text="Detecting..." Foreground="#A78BFA" FontWeight="SemiBold" FontSize="11.5"/>
                     </WrapPanel>
                 </StackPanel>
 
                 <!-- Cloudflare AIM Network Quality Ratings -->
-                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0,14,0">
-                    <Border x:Name="AimGameBox" Background="#0D1528" BorderBrush="#243454" BorderThickness="1" CornerRadius="9" Padding="10,5" Margin="0,0,6,0">
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,10,0">
+                    <Border x:Name="AimGameBox" Background="#0D1528" BorderBrush="#243454" BorderThickness="1" CornerRadius="8" Padding="8,4" Margin="0,0,5,0">
                         <StackPanel HorizontalAlignment="Center">
-                            <TextBlock Text="CS2 GAMING" FontSize="8.5" FontWeight="Bold" Foreground="#94A3B8" HorizontalAlignment="Center"/>
-                            <TextBlock x:Name="TxtAimGame" Text="--" FontSize="13.5" FontWeight="Bold" Foreground="#64748B" HorizontalAlignment="Center"/>
+                            <TextBlock Text="CS2 GAMING" FontSize="8" FontWeight="Bold" Foreground="#94A3B8" HorizontalAlignment="Center"/>
+                            <TextBlock x:Name="TxtAimGame" Text="--" FontSize="12.5" FontWeight="Bold" Foreground="#64748B" HorizontalAlignment="Center"/>
                         </StackPanel>
                     </Border>
-                    <Border x:Name="AimStreamBox" Background="#0D1528" BorderBrush="#243454" BorderThickness="1" CornerRadius="9" Padding="10,5" Margin="0,0,6,0">
+                    <Border x:Name="AimStreamBox" Background="#0D1528" BorderBrush="#243454" BorderThickness="1" CornerRadius="8" Padding="8,4" Margin="0,0,5,0">
                         <StackPanel HorizontalAlignment="Center">
-                            <TextBlock Text="STREAMING" FontSize="8.5" FontWeight="Bold" Foreground="#94A3B8" HorizontalAlignment="Center"/>
-                            <TextBlock x:Name="TxtAimStream" Text="--" FontSize="13.5" FontWeight="Bold" Foreground="#64748B" HorizontalAlignment="Center"/>
+                            <TextBlock Text="STREAMING" FontSize="8" FontWeight="Bold" Foreground="#94A3B8" HorizontalAlignment="Center"/>
+                            <TextBlock x:Name="TxtAimStream" Text="--" FontSize="12.5" FontWeight="Bold" Foreground="#64748B" HorizontalAlignment="Center"/>
                         </StackPanel>
                     </Border>
-                    <Border x:Name="AimRtcBox" Background="#0D1528" BorderBrush="#243454" BorderThickness="1" CornerRadius="9" Padding="10,5">
+                    <Border x:Name="AimRtcBox" Background="#0D1528" BorderBrush="#243454" BorderThickness="1" CornerRadius="8" Padding="8,4">
                         <StackPanel HorizontalAlignment="Center">
-                            <TextBlock Text="VOICE / RTC" FontSize="8.5" FontWeight="Bold" Foreground="#94A3B8" HorizontalAlignment="Center"/>
-                            <TextBlock x:Name="TxtAimRtc" Text="--" FontSize="13.5" FontWeight="Bold" Foreground="#64748B" HorizontalAlignment="Center"/>
+                            <TextBlock Text="VOICE / RTC" FontSize="8" FontWeight="Bold" Foreground="#94A3B8" HorizontalAlignment="Center"/>
+                            <TextBlock x:Name="TxtAimRtc" Text="--" FontSize="12.5" FontWeight="Bold" Foreground="#64748B" HorizontalAlignment="Center"/>
                         </StackPanel>
                     </Border>
                 </StackPanel>
 
                 <!-- Bufferbloat Grade Badge -->
                 <Border Grid.Column="2" x:Name="GradeBox" Background="#091020" BorderBrush="#334155" BorderThickness="1.5"
-                        CornerRadius="12" Padding="16,5" MinWidth="104" VerticalAlignment="Center">
+                        CornerRadius="10" Padding="12,4" MinWidth="88" VerticalAlignment="Center">
                     <StackPanel HorizontalAlignment="Center">
-                        <TextBlock Text="BLOAT GRADE" FontSize="9" FontWeight="Bold" Foreground="#94A3B8" HorizontalAlignment="Center"/>
-                        <TextBlock x:Name="TxtGrade" Text="--" FontSize="29" FontWeight="ExtraBold" Foreground="#64748B" HorizontalAlignment="Center" Margin="0,-2,0,-2"/>
+                        <TextBlock Text="BLOAT GRADE" FontSize="8.5" FontWeight="Bold" Foreground="#94A3B8" HorizontalAlignment="Center"/>
+                        <TextBlock x:Name="TxtGrade" Text="--" FontSize="25" FontWeight="ExtraBold" Foreground="#64748B" HorizontalAlignment="Center" Margin="0,-2,0,-2"/>
                     </StackPanel>
                 </Border>
             </Grid>
@@ -956,54 +956,54 @@ $script:WpfXaml = @"
             </Grid.ColumnDefinitions>
 
             <!-- Live Ping & Jitter Card (Far Left) -->
-            <Border Grid.Column="0" Style="{StaticResource Card}">
+            <Border Grid.Column="0" Style="{StaticResource Card}" Padding="12">
                 <StackPanel>
-                    <TextBlock Text="LIVE PING &amp; JITTER" FontSize="10" FontWeight="Bold" Foreground="#94A3B8"/>
-                    <StackPanel Orientation="Horizontal" Margin="0,3,0,2">
-                        <TextBlock x:Name="TxtLivePing" Text="--" FontSize="31" FontWeight="Bold" Foreground="#10B981" FontFamily="Consolas"/>
-                        <TextBlock Text=" ms" FontSize="12.5" Foreground="#64748B" VerticalAlignment="Bottom" Margin="2,0,0,6"/>
+                    <TextBlock Text="LIVE PING &amp; JITTER" FontSize="9.5" FontWeight="Bold" Foreground="#94A3B8"/>
+                    <StackPanel Orientation="Horizontal" Margin="0,2,0,2">
+                        <TextBlock x:Name="TxtLivePing" Text="--" FontSize="26" FontWeight="Bold" Foreground="#10B981" FontFamily="Consolas"/>
+                        <TextBlock Text=" ms" FontSize="12" Foreground="#64748B" VerticalAlignment="Bottom" Margin="2,0,0,5"/>
                     </StackPanel>
-                    <TextBlock x:Name="TxtLiveJitter" Text="Jitter: -- ms  |  RFC: -- ms" FontSize="11.5" Foreground="#FB923C" FontWeight="SemiBold"/>
-                    <TextBlock x:Name="TxtPingRange" Text="Unloaded Min/Med/P95: --" FontSize="11" Foreground="#94A3B8" Margin="0,3,0,0"/>
+                    <TextBlock x:Name="TxtLiveJitter" Text="Jitter: -- ms  |  RFC: -- ms" FontSize="11" Foreground="#FB923C" FontWeight="SemiBold"/>
+                    <TextBlock x:Name="TxtPingRange" Text="Unloaded Min/Med/P95: --" FontSize="10.5" Foreground="#94A3B8" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
                 </StackPanel>
             </Border>
 
             <!-- Packet Loss & Status Card (Mid-Left) -->
-            <Border Grid.Column="2" Style="{StaticResource Card}">
+            <Border Grid.Column="2" Style="{StaticResource Card}" Padding="12">
                 <StackPanel>
-                    <TextBlock Text="PACKET LOSS &amp; STATUS" FontSize="10" FontWeight="Bold" Foreground="#94A3B8"/>
-                    <StackPanel Orientation="Horizontal" Margin="0,3,0,2">
-                        <TextBlock x:Name="TxtLossPct" Text="0.0%" FontSize="31" FontWeight="Bold" Foreground="#10B981" FontFamily="Consolas"/>
-                        <TextBlock x:Name="TxtLossCounts" Text="  (0 / 0)" FontSize="12" Foreground="#64748B" VerticalAlignment="Bottom" Margin="2,0,0,6"/>
+                    <TextBlock Text="PACKET LOSS &amp; STATUS" FontSize="9.5" FontWeight="Bold" Foreground="#94A3B8"/>
+                    <StackPanel Orientation="Horizontal" Margin="0,2,0,2">
+                        <TextBlock x:Name="TxtLossPct" Text="0.0%" FontSize="26" FontWeight="Bold" Foreground="#10B981" FontFamily="Consolas"/>
+                        <TextBlock x:Name="TxtLossCounts" Text="  (0 / 0)" FontSize="11.5" Foreground="#64748B" VerticalAlignment="Bottom" Margin="2,0,0,5"/>
                     </StackPanel>
-                    <TextBlock x:Name="TxtPhase" Text="IDLE - Ready to test" FontSize="11.5" Foreground="#38BDF8" FontWeight="SemiBold"/>
-                    <TextBlock x:Name="TxtTargetLabel" Text="Target: Scanning closest..." FontSize="11" Foreground="#94A3B8" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock x:Name="TxtPhase" Text="IDLE - Ready to test" FontSize="11" Foreground="#38BDF8" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock x:Name="TxtTargetLabel" Text="Target: Scanning closest..." FontSize="10.5" Foreground="#94A3B8" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
                 </StackPanel>
             </Border>
 
             <!-- Download Card (Mid-Right) -->
-            <Border Grid.Column="4" Style="{StaticResource Card}">
+            <Border Grid.Column="4" Style="{StaticResource Card}" Padding="12">
                 <StackPanel>
-                    <TextBlock Text="DOWNLOAD SPEED" FontSize="10" FontWeight="Bold" Foreground="#94A3B8"/>
-                    <StackPanel Orientation="Horizontal" Margin="0,3,0,4">
-                        <TextBlock x:Name="TxtDlMbps" Text="0.0" FontSize="31" FontWeight="Bold" Foreground="#38BDF8" FontFamily="Consolas"/>
-                        <TextBlock Text=" Mbps" FontSize="12.5" Foreground="#64748B" VerticalAlignment="Bottom" Margin="2,0,0,6"/>
+                    <TextBlock Text="DOWNLOAD SPEED" FontSize="9.5" FontWeight="Bold" Foreground="#94A3B8"/>
+                    <StackPanel Orientation="Horizontal" Margin="0,2,0,4">
+                        <TextBlock x:Name="TxtDlMbps" Text="0.0" FontSize="26" FontWeight="Bold" Foreground="#38BDF8" FontFamily="Consolas"/>
+                        <TextBlock Text=" Mbps" FontSize="12" Foreground="#64748B" VerticalAlignment="Bottom" Margin="2,0,0,5"/>
                     </StackPanel>
                     <ProgressBar x:Name="BarDl" Height="5" Minimum="0" Maximum="1200" Value="0" Background="#1E293B" Foreground="#38BDF8" BorderThickness="0"/>
-                    <TextBlock x:Name="TxtDlBloat" Text="DL Active: --" FontSize="11.5" Foreground="#94A3B8" Margin="0,6,0,0"/>
+                    <TextBlock x:Name="TxtDlBloat" Text="DL Active: --" FontSize="11" Foreground="#94A3B8" Margin="0,5,0,0" TextTrimming="CharacterEllipsis"/>
                 </StackPanel>
             </Border>
 
             <!-- Upload Card (Far Right) -->
-            <Border Grid.Column="6" Style="{StaticResource Card}">
+            <Border Grid.Column="6" Style="{StaticResource Card}" Padding="12">
                 <StackPanel>
-                    <TextBlock Text="UPLOAD SPEED" FontSize="10" FontWeight="Bold" Foreground="#94A3B8"/>
-                    <StackPanel Orientation="Horizontal" Margin="0,3,0,4">
-                        <TextBlock x:Name="TxtUlMbps" Text="0.0" FontSize="31" FontWeight="Bold" Foreground="#A78BFA" FontFamily="Consolas"/>
-                        <TextBlock Text=" Mbps" FontSize="12.5" Foreground="#64748B" VerticalAlignment="Bottom" Margin="2,0,0,6"/>
+                    <TextBlock Text="UPLOAD SPEED" FontSize="9.5" FontWeight="Bold" Foreground="#94A3B8"/>
+                    <StackPanel Orientation="Horizontal" Margin="0,2,0,4">
+                        <TextBlock x:Name="TxtUlMbps" Text="0.0" FontSize="26" FontWeight="Bold" Foreground="#A78BFA" FontFamily="Consolas"/>
+                        <TextBlock Text=" Mbps" FontSize="12" Foreground="#64748B" VerticalAlignment="Bottom" Margin="2,0,0,5"/>
                     </StackPanel>
                     <ProgressBar x:Name="BarUl" Height="5" Minimum="0" Maximum="1200" Value="0" Background="#1E293B" Foreground="#A78BFA" BorderThickness="0"/>
-                    <TextBlock x:Name="TxtUlBloat" Text="UL Active: --" FontSize="11.5" Foreground="#94A3B8" Margin="0,6,0,0"/>
+                    <TextBlock x:Name="TxtUlBloat" Text="UL Active: --" FontSize="11" Foreground="#94A3B8" Margin="0,5,0,0" TextTrimming="CharacterEllipsis"/>
                 </StackPanel>
             </Border>
         </Grid>
@@ -1427,8 +1427,8 @@ function Start-WinJitterLabGui {
             1..2 | ForEach-Object { try { $null = $ping.Send($target, 400, $buf, $opts) } catch {} }
 
             $pushSample = {
-                param([double]$Ms, [int]$PhaseNum, [ref]$Prev, [ref]$Rfc, $PhaseList)
-                $PhaseList.Add($Ms)
+                param([double]$Ms, [int]$PhaseNum, [ref]$Prev, [ref]$Rfc, [System.Collections.Generic.List[double]]$PhaseList, [bool]$RecordInPhase)
+                if ($RecordInPhase -and $null -ne $PhaseList) { $PhaseList.Add($Ms) }
                 $jit = if ($Prev.Value -ge 0) { [Math]::Abs($Ms - $Prev.Value) } else { 0.0 }
                 if ($Prev.Value -ge 0) { $Rfc.Value = $Rfc.Value + ($jit - $Rfc.Value) / 16.0 }
                 $Prev.Value = $Ms
@@ -1437,7 +1437,7 @@ function Start-WinJitterLabGui {
                 while ($S.PingHistory.Count -gt 180)   { $S.PingHistory.RemoveAt(0) }
                 while ($S.JitterHistory.Count -gt 180) { $S.JitterHistory.RemoveAt(0) }
                 while ($S.PhaseHistory.Count -gt 180)  { $S.PhaseHistory.RemoveAt(0) }
-                if ($PhaseList.Count -ge 2) {
+                if ($null -ne $PhaseList -and $PhaseList.Count -ge 2) {
                     $st = & $calcStats $PhaseList.ToArray()
                     if ($st) { $S.AvgJit = $st.AvgJit }
                 }
@@ -1457,11 +1457,12 @@ function Start-WinJitterLabGui {
             $tk = 0
             while ([datetime]::UtcNow -lt $endU -and -not $S.Cancel) {
                 $S.Sent++
+                $okPing = $false; $ms = 0.0
                 try {
-                    $sw.Restart(); $rep = $ping.Send($target, 700, $buf, $opts); $sw.Stop()
-                    if ($rep.Status -eq 'Success') { & $pushSample $sw.Elapsed.TotalMilliseconds 1 ([ref]$prevMs) ([ref]$rfcVal) $uList }
-                    else { $S.Lost++ }
-                } catch { $S.Lost++ }
+                    $sw.Restart(); $rep = $ping.Send($target, 500, $buf, $opts); $sw.Stop()
+                    if ($rep.Status -eq 'Success') { $okPing = $true; $ms = $sw.Elapsed.TotalMilliseconds }
+                } catch {}
+                if ($okPing) { & $pushSample $ms 1 ([ref]$prevMs) ([ref]$rfcVal) $uList $true } else { $S.Lost++ }
 
                 if (($tk % 3 -eq 0) -and $gw) {
                     try { $sw.Restart(); $r1 = $ping.Send($gw, 250, $buf, $opts); $sw.Stop(); if ($r1.Status -eq 'Success') { $uGw.Add($sw.Elapsed.TotalMilliseconds); $S.Hop1Text = ("{0:F2} ms" -f $sw.Elapsed.TotalMilliseconds) } } catch {}
@@ -1469,7 +1470,7 @@ function Start-WinJitterLabGui {
                     try { $sw.Restart(); $r2 = $ping.Send($ispHop, 250, $buf, $opts); $sw.Stop(); if ($r2.Status -eq 'Success') { $uIsp.Add($sw.Elapsed.TotalMilliseconds); $S.Hop2Text = ("{0:F2} ms" -f $sw.Elapsed.TotalMilliseconds) } } catch {}
                 }
                 $tk++
-                Start-Sleep -Milliseconds 35
+                Start-Sleep -Milliseconds 50
             }
             $uStats   = & $calcStats $uList.ToArray()
             $uGwStats = & $calcStats $uGw.ToArray()
@@ -1505,19 +1506,17 @@ function Start-WinJitterLabGui {
                     $lastB = $curB; $lastT = $el
                 }
                 $S.Sent++
+                $okPing = $false; $ms = 0.0
                 try {
-                    $sw.Restart(); $rep = $ping.Send($target, 900, $buf, $opts); $sw.Stop()
-                    if ($rep.Status -eq 'Success') {
-                        $ms = $sw.Elapsed.TotalMilliseconds
-                        $tmpList = if ($el -ge 1.0) { $dlList } else { (New-Object System.Collections.Generic.List[double]) }
-                        & $pushSample $ms 2 ([ref]$prevMs) ([ref]$rfcVal) $tmpList
-                    } else { $S.Lost++ }
-                } catch { $S.Lost++ }
+                    $sw.Restart(); $rep = $ping.Send($target, 600, $buf, $opts); $sw.Stop()
+                    if ($rep.Status -eq 'Success') { $okPing = $true; $ms = $sw.Elapsed.TotalMilliseconds }
+                } catch {}
+                if ($okPing) { & $pushSample $ms 2 ([ref]$prevMs) ([ref]$rfcVal) $dlList ($el -ge 1.0) } else { $S.Lost++ }
                 if (($tk % 3 -eq 0) -and $gw -and $el -ge 1.0) {
                     try { $sw.Restart(); $r1 = $ping.Send($gw, 300, $buf, $opts); $sw.Stop(); if ($r1.Status -eq 'Success') { $dlGwList.Add($sw.Elapsed.TotalMilliseconds) } } catch {}
                 }
                 $tk++
-                Start-Sleep -Milliseconds 35
+                Start-Sleep -Milliseconds 50
             }
             $dlSec = [Math]::Max(0.5, $dlSw.Elapsed.TotalSeconds)
             $dlFinalBytes = $engine.TotalBytes
@@ -1558,19 +1557,17 @@ function Start-WinJitterLabGui {
                     $lastB = $curB; $lastT = $el
                 }
                 $S.Sent++
+                $okPing = $false; $ms = 0.0
                 try {
-                    $sw.Restart(); $rep = $ping.Send($target, 900, $buf, $opts); $sw.Stop()
-                    if ($rep.Status -eq 'Success') {
-                        $ms = $sw.Elapsed.TotalMilliseconds
-                        $tmpList = if ($el -ge 1.0) { $ulList } else { (New-Object System.Collections.Generic.List[double]) }
-                        & $pushSample $ms 3 ([ref]$prevMs) ([ref]$rfcVal) $tmpList
-                    } else { $S.Lost++ }
-                } catch { $S.Lost++ }
+                    $sw.Restart(); $rep = $ping.Send($target, 600, $buf, $opts); $sw.Stop()
+                    if ($rep.Status -eq 'Success') { $okPing = $true; $ms = $sw.Elapsed.TotalMilliseconds }
+                } catch {}
+                if ($okPing) { & $pushSample $ms 3 ([ref]$prevMs) ([ref]$rfcVal) $ulList ($el -ge 1.0) } else { $S.Lost++ }
                 if (($tk % 3 -eq 0) -and $gw -and $el -ge 1.0) {
                     try { $sw.Restart(); $r1 = $ping.Send($gw, 300, $buf, $opts); $sw.Stop(); if ($r1.Status -eq 'Success') { $ulGwList.Add($sw.Elapsed.TotalMilliseconds) } } catch {}
                 }
                 $tk++
-                Start-Sleep -Milliseconds 35
+                Start-Sleep -Milliseconds 50
             }
             $ulSec = [Math]::Max(0.5, $ulSw.Elapsed.TotalSeconds)
             $ulFinalBytes = $engine.TotalBytes
