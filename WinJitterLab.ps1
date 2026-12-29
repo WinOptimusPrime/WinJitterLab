@@ -1,49 +1,202 @@
 <#
 .SYNOPSIS
-    WinJitterLab v1.1.0 - Visual Live Bufferbloat, Sub-ms Jitter, Packet Loss & Network Optimizer
+    WinJitterLab v2.0.0 - Fix CS2 Jitter, Packet Loss & Bufferbloat Without an SQM Router
     Run directly from PowerShell:
         irm https://raw.githubusercontent.com/WinOptimusPrime/WinJitterLab/main/WinJitterLab.ps1 | iex
 
 .DESCRIPTION
-    Single-file, zero-dependency, anti-cheat-safe Windows 10/11 network diagnostic & tuning suite.
-    Launches a modern dark-mode visual live dashboard (WPF) by default, or use -CLI for terminal mode.
-
-    Features:
-      - Auto-detects Public IP, ISP/ASN, Nearest Cloudflare Edge, Local Router, and ISP Hop 2
-      - Auto-discovers & ranks closest DNS + Gaming servers (EU / NA / Asia) by real-time ping
-      - Live Speedtest & Bufferbloat Engine: Unloaded -> Full Download Load -> Full Upload Load
-        with real-time Mbps, Ping, Avg/RFC3550 Jitter, Packet Loss %, Grade (A+ to F),
-        and a live scrolling latency/jitter oscilloscope
-      - Live Continuous Monitor mode (20 Hz real-time ping/jitter/loss tracker)
-      - Hop-by-hop diagnosis (PC TX Queue vs ISP BNG vs GPON/XGS-PON optical DBA signature)
-      - Safe Low-Jitter NIC + OS UDP/AFD profile, Safe Win11 BBRv2 + Loopback Stress-Test & Auto-Rollback,
-        2.5GbE <-> 1.0 Gbps ISP-BNG bypass toggle, and 1-click JSON Factory Revert
+    Single-file, zero-dependency, anti-cheat-safe Windows 10/11 60Hz live speedtest,
+    bufferbloat analyzer, Cloudflare AIM quality scorer, and 1-click CS2 network optimizer.
 
 .NOTES
     License: MIT
     Compatibility: Windows 10 / Windows 11 (PowerShell 5.1 & PowerShell 7+)
-    Anti-Cheat Safe: Zero third-party drivers or binaries (native .NET / WPF / netsh / NetAdapter only).
+    Anti-Cheat Safe: Pure .NET / WPF / netsh / NetAdapter cmdlets only (zero kernel drivers).
 #>
 
 [CmdletBinding()]
 param(
     [switch]$CLI,
-    [switch]$DiagnosticOnly,
     [switch]$AuditOnly,
     [switch]$Revert,
-    [switch]$TestGuiLoad
+    [switch]$TestGuiLoad,
+    [switch]$TestEngine
 )
 
 $ErrorActionPreference = 'Continue'
-$script:Version    = '1.4.0'
+$script:Version    = '2.0.0'
 $script:DataDir    = Join-Path $env:USERPROFILE 'WinJitterLab'
-$script:BackupPath = Join-Path $script:DataDir 'baseline_backup.json'
+$script:BackupPath = Join-Path $script:DataDir 'original_machine_defaults.json'
 
 if (-not (Test-Path $script:DataDir)) {
     New-Item -Path $script:DataDir -ItemType Directory -Force | Out-Null
 }
 
-#region --- Core Helpers & Auto-Detection ---
+#region --- Native C# Async SpeedEngine (Zero-Hang, 60Hz Live Throughput, Instant Cancel) ---
+
+if (-not ('WjlSpeedEngine' -as [type])) {
+    $csCode = @'
+using System;
+using System.IO;
+using System.Net;
+using System.Net.Http;
+using System.Threading;
+using System.Threading.Tasks;
+
+public sealed class WjlProgressContent : HttpContent
+{
+    private readonly byte[] _chunk;
+    private readonly int _totalBytes;
+    private readonly Action<long> _onBytes;
+    private readonly CancellationToken _ct;
+
+    public WjlProgressContent(byte[] chunk, int totalBytes, Action<long> onBytes, CancellationToken ct)
+    {
+        _chunk = chunk;
+        _totalBytes = totalBytes;
+        _onBytes = onBytes;
+        _ct = ct;
+        Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/octet-stream");
+    }
+
+    protected override async Task SerializeToStreamAsync(Stream stream, TransportContext context)
+    {
+        int remaining = _totalBytes;
+        while (remaining > 0 && !_ct.IsCancellationRequested)
+        {
+            int toWrite = Math.Min(_chunk.Length, remaining);
+            await stream.WriteAsync(_chunk, 0, toWrite, _ct).ConfigureAwait(false);
+            remaining -= toWrite;
+            _onBytes(toWrite);
+        }
+    }
+
+    protected override bool TryComputeLength(out long length)
+    {
+        length = _totalBytes;
+        return true;
+    }
+}
+
+public sealed class WjlSpeedEngine : IDisposable
+{
+    private long _bytes;
+    private CancellationTokenSource _cts;
+    private HttpClient _client;
+    private Task[] _workers;
+
+    public long TotalBytes { get { return Interlocked.Read(ref _bytes); } }
+
+    private void InitClient()
+    {
+        ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | (SecurityProtocolType)12288;
+        ServicePointManager.DefaultConnectionLimit = 64;
+        ServicePointManager.Expect100Continue = false;
+        var handler = new HttpClientHandler { UseProxy = true, AutomaticDecompression = DecompressionMethods.None };
+        _client = new HttpClient(handler);
+        _client.Timeout = TimeSpan.FromSeconds(10);
+        _client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36");
+        _client.DefaultRequestHeaders.TryAddWithoutValidation("Referer", "https://speed.cloudflare.com/");
+        _client.DefaultRequestHeaders.TryAddWithoutValidation("Accept", "*/*");
+    }
+
+    public void StartDownload(int streams)
+    {
+        Stop();
+        Interlocked.Exchange(ref _bytes, 0);
+        _cts = new CancellationTokenSource();
+        InitClient();
+        var ct = _cts.Token;
+        _workers = new Task[streams];
+        for (int i = 0; i < streams; i++)
+        {
+            _workers[i] = Task.Run(async () =>
+            {
+                var buf = new byte[65536];
+                while (!ct.IsCancellationRequested)
+                {
+                    bool failed = false;
+                    try
+                    {
+                        using (var req = new HttpRequestMessage(HttpMethod.Get, "https://speed.cloudflare.com/__down?bytes=25000000"))
+                        using (var resp = await _client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false))
+                        {
+                            if (!resp.IsSuccessStatusCode) { failed = true; }
+                            else
+                            {
+                                using (var st = await resp.Content.ReadAsStreamAsync().ConfigureAwait(false))
+                                {
+                                    while (!ct.IsCancellationRequested)
+                                    {
+                                        int n = await st.ReadAsync(buf, 0, buf.Length, ct).ConfigureAwait(false);
+                                        if (n <= 0) break;
+                                        Interlocked.Add(ref _bytes, n);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    catch (OperationCanceledException) { break; }
+                    catch { failed = true; }
+                    if (failed) { try { await Task.Delay(80, ct).ConfigureAwait(false); } catch { break; } }
+                }
+            }, ct);
+        }
+    }
+
+    public void StartUpload(int streams)
+    {
+        Stop();
+        Interlocked.Exchange(ref _bytes, 0);
+        _cts = new CancellationTokenSource();
+        InitClient();
+        var ct = _cts.Token;
+        var chunk = new byte[65536];
+        new Random().NextBytes(chunk);
+        _workers = new Task[streams];
+        for (int i = 0; i < streams; i++)
+        {
+            _workers[i] = Task.Run(async () =>
+            {
+                while (!ct.IsCancellationRequested)
+                {
+                    bool failed = false;
+                    try
+                    {
+                        using (var content = new WjlProgressContent(chunk, 4 * 1024 * 1024, n => Interlocked.Add(ref _bytes, n), ct))
+                        using (var resp = await _client.PostAsync("https://speed.cloudflare.com/__up", content, ct).ConfigureAwait(false))
+                        {
+                            // completed 4MB upload chunk
+                        }
+                    }
+                    catch (OperationCanceledException) { break; }
+                    catch { failed = true; }
+                    if (failed) { try { await Task.Delay(50, ct).ConfigureAwait(false); } catch { break; } }
+                }
+            }, ct);
+        }
+    }
+
+    public void Stop()
+    {
+        try { if (_cts != null) _cts.Cancel(); } catch { }
+        try { if (_workers != null) Task.WaitAll(_workers, 400); } catch { }
+        try { if (_client != null) _client.Dispose(); } catch { }
+        try { if (_cts != null) _cts.Dispose(); } catch { }
+        _workers = null;
+        _client = null;
+        _cts = null;
+    }
+
+    public void Dispose() { Stop(); }
+}
+'@
+    Add-Type -TypeDefinition $csCode -ReferencedAssemblies @('System.Net.Http') -ErrorAction Stop
+}
+
+#endregion
+
+#region --- Core Helpers, Grading & Cloudflare AIM Ratings ---
 
 function Test-IsAdmin {
     $id = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -64,67 +217,22 @@ function Get-ActiveEthernetAdapter {
     return ($upNics | Select-Object -First 1)
 }
 
-function Get-NetworkTopology {
-    $nic = Get-ActiveEthernetAdapter
-    if (-not $nic) {
-        return [PSCustomObject]@{ Nic = $null; Gateway = $null; IspHop = $null; IPv4 = $null }
-    }
-    $ipCfg = Get-NetIPConfiguration -InterfaceIndex $nic.ifIndex -ErrorAction SilentlyContinue
-    $gw = $null
-    if ($ipCfg -and $ipCfg.IPv4DefaultGateway) {
-        $gw = ($ipCfg.IPv4DefaultGateway | Select-Object -First 1).NextHop
-    }
-    $ipv4 = if ($ipCfg -and $ipCfg.IPv4Address) { ($ipCfg.IPv4Address | Select-Object -First 1).IPAddress } else { $null }
-
-    $ispHop = $null
-    $traceLines = & tracert.exe -d -h 4 -w 350 1.1.1.1 2>$null
-    foreach ($line in $traceLines) {
-        if ($line -match '^\s*([2-4])\s+.*?(\d{1,3}(?:\.\d{1,3}){3})\s*$') {
-            $ip = $Matches[2]
-            if ($ip -ne $gw -and $ip -ne '1.1.1.1' -and $ip -notmatch '^(192\.168\.|10\.|172\.(1[6-9]|2[0-9]|3[0-1])\.)') {
-                $ispHop = $ip; break
-            }
-        }
-    }
-    if (-not $ispHop) {
-        foreach ($line in $traceLines) {
-            if ($line -match '^\s*2\s+.*?(\d{1,3}(?:\.\d{1,3}){3})\s*$') {
-                $ip = $Matches[1]
-                if ($ip -ne $gw) { $ispHop = $ip; break }
-            }
-        }
-    }
-    return [PSCustomObject]@{ Nic = $nic; Gateway = $gw; IspHop = $ispHop; IPv4 = $ipv4 }
+function Get-NicClassRegPath([string]$InterfaceGuid) {
+    if (-not $InterfaceGuid) { return $null }
+    $base = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}'
+    $match = Get-ChildItem -Path $base -ErrorAction SilentlyContinue | Where-Object {
+        $_.PSChildName -match '^\d{4}$' -and
+        ((Get-ItemProperty -Path $_.PSPath -Name 'NetCfgInstanceId' -ErrorAction SilentlyContinue).NetCfgInstanceId -eq $InterfaceGuid)
+    } | Select-Object -First 1
+    if ($match) { return $match.PSPath }
+    return $null
 }
 
-function Get-Stats([double[]]$Samples) {
-    if (-not $Samples -or $Samples.Count -lt 2) { return $null }
-    $sorted = $Samples | Sort-Object
-    $n      = $sorted.Count
-    $min    = $sorted[0]
-    $max    = $sorted[$n - 1]
-    $med    = $sorted[[int]($n * 0.50)]
-    $p95    = $sorted[[int]([Math]::Min($n - 1, $n * 0.95))]
-    $avg    = ($Samples | Measure-Object -Average).Average
-    $diffs  = for ($i = 1; $i -lt $Samples.Count; $i++) { [Math]::Abs($Samples[$i] - $Samples[$i - 1]) }
-    $avgJit = ($diffs | Measure-Object -Average).Average
-    $rfc    = 0.0
-    foreach ($d in $diffs) { $rfc = $rfc + ($d - $rfc) / 16.0 }
-    return [PSCustomObject]@{
-        Count = $n; Min = $min; Med = $med; Avg = $avg; P95 = $p95; Max = $max
-        AvgJit = $avgJit; RfcJit = $rfc; Spread95 = ($p95 - $min)
-    }
-}
-
-function Get-BufferbloatGrade([double]$DlBloatMs, [double]$UlBloatMs, [double]$LossPct) {
-    $worst = [Math]::Max($DlBloatMs, $UlBloatMs)
-    if ($LossPct -ge 2.0) { return [PSCustomObject]@{ Grade = 'F';  Color = '#F43F5E' } }
-    if ($worst -lt 5.0  -and $LossPct -eq 0) { return [PSCustomObject]@{ Grade = 'A+'; Color = '#10B981' } }
-    if ($worst -lt 15.0) { return [PSCustomObject]@{ Grade = 'A';  Color = '#34D399' } }
-    if ($worst -lt 30.0) { return [PSCustomObject]@{ Grade = 'B';  Color = '#22D3EE' } }
-    if ($worst -lt 60.0) { return [PSCustomObject]@{ Grade = 'C';  Color = '#F59E0B' } }
-    if ($worst -lt 120.0){ return [PSCustomObject]@{ Grade = 'D';  Color = '#FB923C' } }
-    return [PSCustomObject]@{ Grade = 'F'; Color = '#F43F5E' }
+function Get-PowerCfgAcIndex([string]$SubGroup, [string]$Setting) {
+    $q = (& powercfg.exe /query SCHEME_CURRENT $SubGroup $Setting 2>$null) -join "`n"
+    $m = [regex]::Match($q, 'Current AC Power Setting Index:\s*0x([0-9a-fA-F]+)')
+    if ($m.Success) { return [Convert]::ToInt32($m.Groups[1].Value, 16) }
+    return $null
 }
 
 function Wait-NicUp([string]$NicName, [int]$TimeoutSeconds = 15) {
@@ -167,27 +275,69 @@ function Test-LoopbackTcp([System.Net.IPAddress]$Addr, [int]$SizeBytes) {
     }
 }
 
+function Get-AimTierStyle([string]$Tier) {
+    switch ($Tier) {
+        'Great'   { return @{ Text = 'Great';   Fg = '#10B981'; Bg = '#064E3B'; Bd = '#10B981' } }
+        'Good'    { return @{ Text = 'Good';    Fg = '#38BDF8'; Bg = '#0C4A6E'; Bd = '#38BDF8' } }
+        'Average' { return @{ Text = 'Average'; Fg = '#F59E0B'; Bg = '#451A03'; Bd = '#F59E0B' } }
+        'Poor'    { return @{ Text = 'Poor';    Fg = '#FB923C'; Bg = '#431407'; Bd = '#FB923C' } }
+        default   { return @{ Text = 'Bad';     Fg = '#F43F5E'; Bg = '#4C0519'; Bd = '#F43F5E' } }
+    }
+}
+
+# Cloudflare AIM (Aggregated Internet Measurement) + Bufferbloat Grading Engine
+function Compute-CloudflareAimAndGrade(
+    [double]$UnloadedMed, [double]$UnloadedJit, [double]$LossPct,
+    [double]$DlMbps, [double]$DlBloatMed, [double]$DlBloatP95,
+    [double]$UlMbps, [double]$UlBloatMed, [double]$UlBloatP95
+) {
+    # 1. Bufferbloat Grade (Waveform-aligned: blends median + P95 loaded increase + loss penalty)
+    $dlScoreMs = [Math]::Max($DlBloatMed, ($DlBloatP95 * 0.65))
+    $ulScoreMs = [Math]::Max($UlBloatMed, ($UlBloatP95 * 0.65))
+    $worstBloat = [Math]::Max($dlScoreMs, $ulScoreMs)
+
+    if ($LossPct -ge 2.0)       { $grade = 'F';  $gColor = '#F43F5E' }
+    elseif ($worstBloat -lt 5.0 -and $LossPct -eq 0)  { $grade = 'A+'; $gColor = '#10B981' }
+    elseif ($worstBloat -lt 15.0 -and $LossPct -lt 0.5){ $grade = 'A';  $gColor = '#34D399' }
+    elseif ($worstBloat -lt 30.0 -and $LossPct -lt 1.0){ $grade = 'B';  $gColor = '#38BDF8' }
+    elseif ($worstBloat -lt 60.0)                      { $grade = 'C';  $gColor = '#F59E0B' }
+    elseif ($worstBloat -lt 120.0)                     { $grade = 'D';  $gColor = '#FB923C' }
+    else                                               { $grade = 'F';  $gColor = '#F43F5E' }
+
+    # 2. Cloudflare AIM: GAMING (CS2) - prioritizes RTT, jitter, loss & loaded latency
+    $loadedWorstPing = $UnloadedMed + [Math]::Max($DlBloatMed, $UlBloatMed)
+    if ($LossPct -eq 0 -and $UnloadedMed -le 25 -and $UnloadedJit -le 3.0 -and $loadedWorstPing -le 45) { $aimGame = 'Great' }
+    elseif ($LossPct -le 0.5 -and $UnloadedMed -le 45 -and $UnloadedJit -le 8.0 -and $loadedWorstPing -le 75) { $aimGame = 'Good' }
+    elseif ($LossPct -le 1.5 -and $UnloadedMed -le 75 -and $UnloadedJit -le 15.0 -and $loadedWorstPing -le 120) { $aimGame = 'Average' }
+    elseif ($LossPct -le 3.0 -and $UnloadedMed -le 120) { $aimGame = 'Poor' }
+    else { $aimGame = 'Bad' }
+
+    # 3. Cloudflare AIM: VIDEO STREAMING - prioritizes download speed, consistency & loss
+    if ($DlMbps -ge 50 -and $LossPct -le 0.5 -and $DlBloatMed -le 35)       { $aimStream = 'Great' }
+    elseif ($DlMbps -ge 25 -and $LossPct -le 1.0 -and $DlBloatMed -le 75)   { $aimStream = 'Good' }
+    elseif ($DlMbps -ge 10 -and $LossPct -le 2.5)                           { $aimStream = 'Average' }
+    elseif ($DlMbps -ge 5)                                                  { $aimStream = 'Poor' }
+    else                                                                    { $aimStream = 'Bad' }
+
+    # 4. Cloudflare AIM: REAL-TIME COMMUNICATION (RTC / Voice & Video Calls)
+    if ($DlMbps -ge 15 -and $UlMbps -ge 10 -and $LossPct -eq 0 -and $UnloadedJit -le 5.0 -and $worstBloat -le 35) { $aimRtc = 'Great' }
+    elseif ($DlMbps -ge 8 -and $UlMbps -ge 5 -and $LossPct -le 0.5 -and $UnloadedJit -le 12.0 -and $worstBloat -le 65) { $aimRtc = 'Good' }
+    elseif ($DlMbps -ge 4 -and $UlMbps -ge 2 -and $LossPct -le 1.5 -and $UnloadedJit -le 25.0) { $aimRtc = 'Average' }
+    elseif ($DlMbps -ge 1.5 -and $UlMbps -ge 1) { $aimRtc = 'Poor' }
+    else { $aimRtc = 'Bad' }
+
+    return [PSCustomObject]@{
+        Grade     = $grade
+        GradeCol  = $gColor
+        AimGaming = $aimGame
+        AimStream = $aimStream
+        AimRtc    = $aimRtc
+    }
+}
+
 #endregion
 
-#region --- Baseline Backup, Tweaks & Factory Revert ---
-
-function Get-NicClassRegPath([string]$InterfaceGuid) {
-    if (-not $InterfaceGuid) { return $null }
-    $base = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}'
-    $match = Get-ChildItem -Path $base -ErrorAction SilentlyContinue | Where-Object {
-        $_.PSChildName -match '^\d{4}$' -and
-        ((Get-ItemProperty -Path $_.PSPath -Name 'NetCfgInstanceId' -ErrorAction SilentlyContinue).NetCfgInstanceId -eq $InterfaceGuid)
-    } | Select-Object -First 1
-    if ($match) { return $match.PSPath }
-    return $null
-}
-
-function Get-PowerCfgAcIndex([string]$SubGroup, [string]$Setting) {
-    $q = (& powercfg.exe /query SCHEME_CURRENT $SubGroup $Setting 2>$null) -join "`n"
-    $m = [regex]::Match($q, 'Current AC Power Setting Index:\s*0x([0-9a-fA-F]+)')
-    if ($m.Success) { return [Convert]::ToInt32($m.Groups[1].Value, 16) }
-    return $null
-}
+#region --- Baseline Backup, Universal 1-Click Optimizer & Exact Factory Revert ---
 
 function Save-BaselineOnce([string]$NicName) {
     if (Test-Path $script:BackupPath) { return "Baseline already preserved at $script:BackupPath" }
@@ -295,13 +445,12 @@ function Resolve-NicEnumValue($Prop, [string]$DisplayPattern, [string]$FallbackR
     return $FallbackRegVal
 }
 
-function Invoke-LowJitterNicProfileAction {
-    if (-not (Test-IsAdmin)) { return "[ADMIN REQUIRED] Reopen PowerShell as Administrator to apply NIC settings." }
+function Invoke-OneClickOptimizeAction([bool]$DetectedOverProvisioned1GBng = $false) {
+    if (-not (Test-IsAdmin)) { return "[ADMIN REQUIRED] Reopen PowerShell as Administrator to run 1-Click Optimize." }
     $nic = Get-ActiveEthernetAdapter
     if (-not $nic) { return "[ERROR] No active Ethernet adapter detected." }
     $null = Save-BaselineOnce -NicName $nic.Name
 
-    # Vendor-agnostic universal NIC property matcher (works across Realtek, Intel I219/I225/I226, Killer, Marvell, Broadcom)
     $disableKeywords = @(
         '*InterruptModeration','ITR','*FlowControl','*EEE','EEELinkAdvertisement','AdvancedEEE',
         'EnableGreenEthernet','GreenEthernet','GigaLite','PowerSavingMode','UltraLowPowerMode','ULPMode',
@@ -314,8 +463,6 @@ function Invoke-LowJitterNicProfileAction {
 
     $existing = Get-NetAdapterAdvancedProperty -Name $nic.Name -ErrorAction SilentlyContinue
     $changedCount = 0
-
-    # Check if user has a non-zero VLAN ID before touching Priority & VLAN
     $vlanProp = $existing | Where-Object { $_.RegistryKeyword -eq 'VlanID' -or $_.DisplayName -match '^VLAN ID$' } | Select-Object -First 1
     $hasVlan  = ($vlanProp -and ($vlanProp.DisplayValue -match '^[1-9]\d*$'))
 
@@ -324,7 +471,6 @@ function Invoke-LowJitterNicProfileAction {
         $dn = [string]$prop.DisplayName
         $curReg = ($prop.RegistryValue -join ',')
 
-        # 1. Optimal TX & RX Buffers -> 512 (clamped & snapped cleanly to any NIC's valid min/max/step)
         if ($kw -in '*TransmitBuffers','*ReceiveBuffers','TransmitBuffers','ReceiveBuffers' -or $dn -match '^(Transmit|Receive)\s+Buffers$') {
             if ($null -ne $prop.NumericParameterMinValue -and $null -ne $prop.NumericParameterMaxValue) {
                 $minV  = [int]$prop.NumericParameterMinValue
@@ -340,8 +486,6 @@ function Invoke-LowJitterNicProfileAction {
             }
             continue
         }
-
-        # 2. Keep Hardware Checksum Offloads = Rx & Tx Enabled
         if ($kw -in $checksumKeywords -or $dn -match '(IPv4|TCP|UDP)\s+Checksum\s+Offload') {
             $want = Resolve-NicEnumValue -Prop $prop -DisplayPattern 'Rx\s*&\s*Tx\s*Enabled' -FallbackRegVal '3'
             if ($want -and $curReg -ne $want) {
@@ -350,8 +494,6 @@ function Invoke-LowJitterNicProfileAction {
             }
             continue
         }
-
-        # 3. WOL & Shutdown Link Speed -> Not Speed Down (if supported)
         if ($kw -eq 'WolShutdownLinkSpeed' -or $dn -match 'WOL\s*&\s*Shutdown\s*Link\s*Speed') {
             $want = Resolve-NicEnumValue -Prop $prop -DisplayPattern 'Not\s*Speed\s*Down'
             if ($want -and $curReg -ne $want) {
@@ -360,8 +502,6 @@ function Invoke-LowJitterNicProfileAction {
             }
             continue
         }
-
-        # 4. Priority & VLAN -> Disabled ONLY when VLAN ID is 0/unset
         if (-not $hasVlan -and ($kw -eq '*PriorityVLANTag' -or $dn -match 'Priority\s*&\s*VLAN')) {
             $want = Resolve-NicEnumValue -Prop $prop -DisplayPattern 'Disabled' -FallbackRegVal '0'
             if ($want -and $curReg -ne $want) {
@@ -370,8 +510,14 @@ function Invoke-LowJitterNicProfileAction {
             }
             continue
         }
-
-        # 5. Disable all jitter-inducing power saving, coalescing, LSO/RSC & wake offloads
+        if ($DetectedOverProvisioned1GBng -and ($kw -eq '*SpeedDuplex' -or $dn -match 'Speed\s*&\s*Duplex')) {
+            $want = Resolve-NicEnumValue -Prop $prop -DisplayPattern '1\.0\s*Gbps\s*Full|1000\s*Mbps\s*Full'
+            if ($want -and $curReg -ne $want) {
+                Set-NetAdapterAdvancedProperty -Name $nic.Name -RegistryKeyword $kw -RegistryValue $want -NoRestart -ErrorAction SilentlyContinue
+                $changedCount++
+            }
+            continue
+        }
         if ($kw -in $disableKeywords -or $dn -match $disableNameRegex) {
             $want = Resolve-NicEnumValue -Prop $prop -DisplayPattern '^(Disabled|Off)$' -FallbackRegVal '0'
             if ($want -and $curReg -ne $want) {
@@ -381,23 +527,21 @@ function Invoke-LowJitterNicProfileAction {
         }
     }
 
-    # Disable OS NIC sleep / power management & registry PnPCapabilities/PowerDownPll dynamically
     Disable-NetAdapterPowerManagement -Name $nic.Name -NoRestart -ErrorAction SilentlyContinue
     $guid = [string]$nic.InterfaceGuid
     $nicRegPath = Get-NicClassRegPath -InterfaceGuid $guid
     if ($nicRegPath -and (Test-Path $nicRegPath)) {
         Set-ItemProperty -Path $nicRegPath -Name 'PnPCapabilities' -Value 24 -Type DWord -ErrorAction SilentlyContinue
-        $curPll = Get-ItemProperty -Path $nicRegPath -Name 'PowerDownPll' -ErrorAction SilentlyContinue
-        if ($curPll) { Set-ItemProperty -Path $nicRegPath -Name 'PowerDownPll' -Value '0' -ErrorAction SilentlyContinue }
+        if (Get-ItemProperty -Path $nicRegPath -Name 'PowerDownPll' -ErrorAction SilentlyContinue) {
+            Set-ItemProperty -Path $nicRegPath -Name 'PowerDownPll' -Value '0' -ErrorAction SilentlyContinue
+        }
     }
-    # Set active NIC Interrupt Priority = High (DevicePriority=3) with Default MSI-X routing
     if ($nic.PnPDeviceID) {
         $nicAffPath = "HKLM:\SYSTEM\CurrentControlSet\Enum\$($nic.PnPDeviceID)\Device Parameters\Interrupt Management\Affinity Policy"
         if (-not (Test-Path $nicAffPath)) { New-Item -Path $nicAffPath -Force -ErrorAction SilentlyContinue | Out-Null }
         Set-ItemProperty -Path $nicAffPath -Name 'DevicePriority' -Value 3 -Type DWord -ErrorAction SilentlyContinue
     }
 
-    # Disable unnecessary NDIS filter drivers on active NIC (removes ms_pacer FIFO & discovery overhead)
     foreach ($cid in @('ms_pacer','ms_lldp','ms_lltdio','ms_rspndr')) {
         $b = Get-NetAdapterBinding -Name $nic.Name -ComponentID $cid -ErrorAction SilentlyContinue
         if ($b -and $b.Enabled) {
@@ -405,13 +549,10 @@ function Invoke-LowJitterNicProfileAction {
             $changedCount++
         }
     }
-
-    # Remove any leftover QoS upload throttle policies
     Get-NetQosPolicy -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'Upload-Bufferbloat-Cap' } | ForEach-Object {
         Remove-NetQosPolicy -Name $_.Name -Confirm:$false -ErrorAction SilentlyContinue
     }
 
-    # OS TCP/UDP/Legacy Tunnels/Per-Interface TCP & NetBIOS/AFD/MMCSS/DO/Timer/Power low-jitter stack
     netsh int tcp set global rss=enabled | Out-Null
     netsh int tcp set global rsc=disabled | Out-Null
     netsh int udp set global uro=disabled | Out-Null
@@ -431,8 +572,6 @@ function Invoke-LowJitterNicProfileAction {
             Set-ItemProperty -Path $netbtIfPath -Name 'NetbiosOptions' -Value 2 -Type DWord -ErrorAction SilentlyContinue
         }
     }
-
-    # Set fast Cloudflare IPv4 + IPv6 DNS on active NIC (exact prior DHCP/static DNS saved in baseline_backup.json)
     Set-DnsClientServerAddress -InterfaceAlias $nic.Name -ServerAddresses ('1.1.1.1','1.0.0.1','2606:4700:4700::1111','2606:4700:4700::1001') -ErrorAction SilentlyContinue
 
     $afdPath = 'HKLM:\SYSTEM\CurrentControlSet\Services\AFD\Parameters'
@@ -452,8 +591,6 @@ function Invoke-LowJitterNicProfileAction {
         Set-ItemProperty -Path $gamesPath -Name 'Scheduling Category' -Value 'High' -Type String -ErrorAction SilentlyContinue
         Set-ItemProperty -Path $gamesPath -Name 'SFIO Priority'       -Value 'High' -Type String -ErrorAction SilentlyContinue
     }
-
-    # Disable Windows Update P2P uploads, Power Throttling & enable Global Timer Resolution Requests
     $doPath = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization'
     if (-not (Test-Path $doPath)) { New-Item -Path $doPath -Force -ErrorAction SilentlyContinue | Out-Null }
     Set-ItemProperty -Path $doPath -Name 'DODownloadMode' -Value 0 -Type DWord -ErrorAction SilentlyContinue
@@ -466,8 +603,6 @@ function Invoke-LowJitterNicProfileAction {
     if (Test-Path $kernPath) {
         Set-ItemProperty -Path $kernPath -Name 'GlobalTimerResolutionRequests' -Value 1 -Type DWord -ErrorAction SilentlyContinue
     }
-
-    # Disable PCIe ASPM & USB Selective Suspend on AC power (keeps Balanced plan intact for CPPC/X3D)
     & powercfg.exe /setacvalueindex SCHEME_CURRENT SUB_PCIEXPRESS ASPM 0 2>$null
     & powercfg.exe /setacvalueindex SCHEME_CURRENT 2a737441-1930-4402-8d77-b2bebba308a3 48e6b7a6-50f5-4782-a5d4-53bb8f07e226 0 2>$null
     & powercfg.exe /setactive SCHEME_CURRENT 2>$null
@@ -476,14 +611,8 @@ function Invoke-LowJitterNicProfileAction {
         Restart-NetAdapter -Name $nic.Name -ErrorAction SilentlyContinue
         $null = Wait-NicUp -NicName $nic.Name
     }
-    return "[OK] Applied complete vendor-agnostic CS2 stack (NIC TX/RX=512, offloads/EEE/WoL off, DNS, AFD, MMCSS, Timer, ASPM/USB, BBRv2+Pacing) on '$($nic.Name)'."
-}
 
-function Invoke-SafeBbr2Action {
-    if (-not (Test-IsAdmin)) { return "[ADMIN REQUIRED] Reopen PowerShell as Administrator to enable Safe BBRv2." }
-    $nic = Get-ActiveEthernetAdapter
-    if ($nic) { $null = Save-BaselineOnce -NicName $nic.Name }
-
+    # Safe BBRv2 + Kernel Pacing=always + Loopback Protection & Stress Test
     netsh int ipv4 set global loopbacklargemtu=disable | Out-Null
     netsh int ipv6 set global loopbacklargemtu=disable | Out-Null
     netsh int tcp set global autotuninglevel=normal | Out-Null
@@ -498,73 +627,22 @@ function Invoke-SafeBbr2Action {
             if (-not (Test-LoopbackTcp -Addr $addr -SizeBytes $sz)) { $allPass = $false }
         }
     }
+    $bbrNote = 'Safe BBRv2 + Pacing=always (6/6 loopback tests PASS)'
     if (-not $allPass) {
         netsh int tcp set supplemental Template=Internet CongestionProvider=cubic | Out-Null
         netsh int tcp set supplemental Template=InternetCustom CongestionProvider=cubic | Out-Null
         netsh int ipv4 set global loopbacklargemtu=enable | Out-Null
         netsh int ipv6 set global loopbacklargemtu=enable | Out-Null
-        return "[ROLLBACK] Loopback stress test failed - automatically reverted to CUBIC to protect Steam/localhost apps."
+        $bbrNote = 'CUBIC kept (auto-rolled back BBRv2 for loopback safety)'
     }
-    return "[OK] Safe BBRv2 + Kernel Pacing=always active! All 6 IPv4/IPv6 loopback stress tests PASSED (zero disconnect)."
+    $bngNote = if ($DetectedOverProvisioned1GBng) { ' + 1.0G ISP-BNG bypass' } else { '' }
+    return "[1-CLICK OPTIMIZED] Full CS2 stack applied on '$($nic.Name)' (TX/RX=512, offloads/EEE/WoL off, DNS, MMCSS, Timer, ASPM/USB, $bbrNote$bngNote). Original machine defaults safely saved for 1-click Restore."
 }
 
-function Invoke-OneClickOptimizeAction {
-    if (-not (Test-IsAdmin)) { return "[ADMIN REQUIRED] Reopen PowerShell as Administrator to run 1-Click Optimize." }
-    $nic = Get-ActiveEthernetAdapter
-    if (-not $nic) { return "[ERROR] No active Ethernet adapter detected." }
-    $null = Save-BaselineOnce -NicName $nic.Name
-
-    # 1. Complete Low-Jitter NIC (TX/RX=512, offloads/EEE/WoL off) + MMCSS + OS UDP/AFD + ms_pacer off (single reconnect)
-    $nicRes = Invoke-LowJitterNicProfileAction
-
-    # 2. Safe BBRv2 + Kernel Pacing=always + Loopback Protection & Stress Test (zero disconnect)
-    $bbrRes = Invoke-SafeBbr2Action
-
-    $extra = if ($nic.LinkSpeed -match '2\.5 Gbps|5 Gbps|10 Gbps') {
-        " Tip: If on a ~1 Gbps fiber plan with download bloat, click '1G / 2.5G Toggle' too."
-    } else { "" }
-
-    if ($bbrRes -match 'ROLLBACK') {
-        return "[PARTIAL OK] Low-Jitter CS2 NIC + MMCSS applied; BBRv2 rolled back to CUBIC (loopback safety).$extra"
-    }
-    return "[1-CLICK OPTIMIZED] Exact optimal CS2 config active: Low-Jitter NIC + TX/RX=512 + MMCSS + ms_pacer Off + Safe BBRv2 + Pacing=always (all loopback tests PASS; backup saved).$extra"
-}
-
-function Invoke-ToggleLinkSpeedAction {
-    if (-not (Test-IsAdmin)) { return "[ADMIN REQUIRED] Reopen PowerShell as Administrator to toggle link speed." }
-    $nic = Get-ActiveEthernetAdapter
-    if (-not $nic) { return "[ERROR] No active Ethernet adapter found." }
-    $sdProp = Get-NetAdapterAdvancedProperty -Name $nic.Name -RegistryKeyword '*SpeedDuplex' -ErrorAction SilentlyContinue
-    if (-not $sdProp) { return "[ERROR] Adapter does not expose *SpeedDuplex." }
-    $null = Save-BaselineOnce -NicName $nic.Name
-
-    $isCurrently1G = ($sdProp.DisplayValue -match '1\.0\s*Gbps|1000\s*Mbps')
-    $targetPattern = if ($isCurrently1G) { 'Auto' } else { '1\.0\s*Gbps\s*Full|1000\s*Mbps\s*Full' }
-    $targetVal = $null
-    for ($i = 0; $i -lt $sdProp.ValidDisplayValues.Count; $i++) {
-        if ($sdProp.ValidDisplayValues[$i] -match $targetPattern) { $targetVal = $sdProp.ValidRegistryValues[$i]; break }
-    }
-    if ($null -eq $targetVal) { return "[ERROR] Matching Speed & Duplex option not supported by driver." }
-
-    Set-NetAdapterAdvancedProperty -Name $nic.Name -RegistryKeyword '*SpeedDuplex' -RegistryValue $targetVal
-    $null = Wait-NicUp -NicName $nic.Name
-    $after = Get-NetAdapter -Name $nic.Name
-    return "[OK] Link Speed switched -> $($after.LinkSpeed)."
-}
-
-function Invoke-FactoryRevertAction {
-    if (-not (Test-IsAdmin)) { return "[ADMIN REQUIRED] Reopen PowerShell as Administrator to revert settings." }
+function Invoke-RestoreSavedDefaultsAction {
+    if (-not (Test-IsAdmin)) { return "[ADMIN REQUIRED] Reopen PowerShell as Administrator to restore your saved defaults." }
     if (-not (Test-Path $script:BackupPath)) {
-        netsh int tcp set supplemental Template=Internet CongestionProvider=cubic | Out-Null
-        netsh int tcp set supplemental Template=InternetCustom CongestionProvider=cubic | Out-Null
-        netsh int tcp set global autotuninglevel=normal | Out-Null
-        netsh int tcp set global ecncapability=disabled | Out-Null
-        netsh int tcp set global pacingprofile=off | Out-Null
-        netsh int ipv4 set global loopbacklargemtu=enable | Out-Null
-        netsh int ipv6 set global loopbacklargemtu=enable | Out-Null
-        netsh int udp set global uro=enabled | Out-Null
-        netsh int udp set global uso=enabled | Out-Null
-        return "[OK] No backup file found - reset Windows TCP/UDP stack to factory defaults."
+        return "[INFO] No saved defaults snapshot exists yet at $script:BackupPath (nothing has been modified by WinJitterLab)."
     }
     $bak = Get-Content -Path $script:BackupPath -Raw | ConvertFrom-Json
     $nicName = $bak.NicName
@@ -573,11 +651,11 @@ function Invoke-FactoryRevertAction {
     $at  = if ($bak.AutoTuningLevel)          { $bak.AutoTuningLevel.ToLower() }          else { 'normal' }
     $ec  = if ($bak.EcnCapability)            { $bak.EcnCapability.ToLower() }            else { 'disabled' }
     $pp  = if ($bak.PacingProfile)            { $bak.PacingProfile.ToLower() }            else { 'off' }
+    $rss = if ($bak.TcpRss)                   { $bak.TcpRss.ToLower() }                   else { 'enabled' }
+    $rsc = if ($bak.TcpRsc)                   { $bak.TcpRsc.ToLower() }                   else { 'enabled' }
     $uro = if ($bak.UdpUro)                   { $bak.UdpUro.ToLower() }                   else { 'enabled' }
     $uso = if ($bak.UdpUso)                   { $bak.UdpUso.ToLower() }                   else { 'enabled' }
 
-    $rss = if ($bak.TcpRss) { $bak.TcpRss.ToLower() } else { 'enabled' }
-    $rsc = if ($bak.TcpRsc) { $bak.TcpRsc.ToLower() } else { 'enabled' }
     netsh int tcp set supplemental Template=Internet CongestionProvider=$c1 | Out-Null
     netsh int tcp set supplemental Template=InternetCustom CongestionProvider=$c2 | Out-Null
     netsh int tcp set global autotuninglevel=$at | Out-Null
@@ -593,7 +671,6 @@ function Invoke-FactoryRevertAction {
     netsh int isatap set state default | Out-Null
     netsh int 6to4 set state default | Out-Null
 
-    # Restore exact prior NIC class power keys, Interrupt Priority, Per-Interface TCP/NetBIOS & DNS
     $guid = if ($bak.InterfaceGuid) { [string]$bak.InterfaceGuid } else { $null }
     $nicRegPath = Get-NicClassRegPath -InterfaceGuid $guid
     if ($nicRegPath -and (Test-Path $nicRegPath)) {
@@ -623,15 +700,11 @@ function Invoke-FactoryRevertAction {
         }
     }
 
-    # Restore exact original DNS (DHCP reset if it was DHCP, or exact prior static servers)
     $origDns = @()
     if ($bak.DnsStaticV4) { $origDns += @($bak.DnsStaticV4) }
     if ($bak.DnsStaticV6) { $origDns += @($bak.DnsStaticV6) }
-    if ($origDns.Count -gt 0) {
-        Set-DnsClientServerAddress -InterfaceAlias $nicName -ServerAddresses $origDns -ErrorAction SilentlyContinue
-    } else {
-        Set-DnsClientServerAddress -InterfaceAlias $nicName -ResetServerAddresses -ErrorAction SilentlyContinue
-    }
+    if ($origDns.Count -gt 0) { Set-DnsClientServerAddress -InterfaceAlias $nicName -ServerAddresses $origDns -ErrorAction SilentlyContinue }
+    else { Set-DnsClientServerAddress -InterfaceAlias $nicName -ResetServerAddresses -ErrorAction SilentlyContinue }
 
     $afdPath = 'HKLM:\SYSTEM\CurrentControlSet\Services\AFD\Parameters'
     if ($null -eq $bak.AfdFastSend) { Remove-ItemProperty -Path $afdPath -Name 'FastSendDatagramThreshold' -ErrorAction SilentlyContinue }
@@ -676,12 +749,6 @@ function Invoke-FactoryRevertAction {
                 if (-not $bp.Value -and $b.Enabled) { Disable-NetAdapterBinding -Name $nicName -ComponentID $bp.Name -ErrorAction SilentlyContinue | Out-Null }
             }
         }
-    } else {
-        $pacer = Get-NetAdapterBinding -Name $nicName -ComponentID 'ms_pacer' -ErrorAction SilentlyContinue
-        if ($pacer) {
-            if ($bak.MsPacerEnabled -and -not $pacer.Enabled) { Enable-NetAdapterBinding -Name $nicName -ComponentID 'ms_pacer' | Out-Null }
-            if (-not $bak.MsPacerEnabled -and $pacer.Enabled) { Disable-NetAdapterBinding -Name $nicName -ComponentID 'ms_pacer' | Out-Null }
-        }
     }
     Enable-NetAdapterPowerManagement -Name $nicName -NoRestart -ErrorAction SilentlyContinue
     if ($bak.AdvancedProperties) {
@@ -693,26 +760,26 @@ function Invoke-FactoryRevertAction {
         Restart-NetAdapter -Name $nicName -ErrorAction SilentlyContinue
         $null = Wait-NicUp -NicName $nicName
     }
-    return "[OK] Restored full original baseline saved on $($bak.SavedAt)!"
+    return "[RESTORED] Every original machine setting saved on $($bak.SavedAt) has been restored cleanly."
 }
 
 #endregion
 
-#region --- Visual Dark-Mode WPF Live Panel ---
+#region --- Visual 60Hz Cloudflare-Style WPF Dashboard ---
 
 $script:WpfXaml = @"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="WinJitterLab v1.4 - Live 60Hz Bufferbloat, Jitter &amp; Network Optimizer"
-        Width="1180" Height="790" MinWidth="980" MinHeight="680"
+        Title="WinJitterLab v2.0 - CS2 Jitter, Bufferbloat &amp; Cloudflare AIM Speedtest"
+        Width="1200" Height="820" MinWidth="1000" MinHeight="720"
         WindowStartupLocation="CenterScreen"
         Foreground="#F8FAFC" FontFamily="Segoe UI">
     <Window.Background>
         <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-            <GradientStop Color="#060A15" Offset="0.0"/>
-            <GradientStop Color="#0D1529" Offset="0.48"/>
-            <GradientStop Color="#121A33" Offset="0.82"/>
-            <GradientStop Color="#080D1B" Offset="1.0"/>
+            <GradientStop Color="#050814" Offset="0.0"/>
+            <GradientStop Color="#0B1328" Offset="0.45"/>
+            <GradientStop Color="#121A36" Offset="0.80"/>
+            <GradientStop Color="#070B18" Offset="1.0"/>
         </LinearGradientBrush>
     </Window.Background>
     <Window.Resources>
@@ -720,22 +787,29 @@ $script:WpfXaml = @"
             <Setter Property="Background">
                 <Setter.Value>
                     <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                        <GradientStop Color="#E6131C32" Offset="0.0"/>
-                        <GradientStop Color="#E60D1426" Offset="1.0"/>
+                        <GradientStop Color="#E8131D35" Offset="0.0"/>
+                        <GradientStop Color="#E80C1324" Offset="1.0"/>
                     </LinearGradientBrush>
                 </Setter.Value>
             </Setter>
-            <Setter Property="BorderBrush" Value="#253452"/>
+            <Setter Property="BorderBrush" Value="#243454"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="CornerRadius" Value="14"/>
-            <Setter Property="Padding" Value="15"/>
+            <Setter Property="Padding" Value="14"/>
+        </Style>
+        <Style x:Key="SubCard" TargetType="Border">
+            <Setter Property="Background" Value="#CC0A1121"/>
+            <Setter Property="BorderBrush" Value="#1E2D4A"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="10"/>
+            <Setter Property="Padding" Value="10,7"/>
         </Style>
         <Style x:Key="ActionBtn" TargetType="Button">
-            <Setter Property="Background" Value="#182238"/>
+            <Setter Property="Background" Value="#18233C"/>
             <Setter Property="Foreground" Value="#E2E8F0"/>
-            <Setter Property="BorderBrush" Value="#314264"/>
+            <Setter Property="BorderBrush" Value="#32466C"/>
             <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="Padding" Value="14,8"/>
+            <Setter Property="Padding" Value="16,9"/>
             <Setter Property="FontSize" Value="12.5"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
             <Setter Property="Cursor" Value="Hand"/>
@@ -753,7 +827,7 @@ $script:WpfXaml = @"
                                 <Setter TargetName="bd" Property="Opacity" Value="0.88"/>
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
-                                <Setter TargetName="bd" Property="Opacity" Value="0.42"/>
+                                <Setter TargetName="bd" Property="Opacity" Value="0.40"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -784,6 +858,18 @@ $script:WpfXaml = @"
             <Setter Property="BorderBrush" Value="#34D399"/>
             <Setter Property="Foreground" Value="#ECFDF5"/>
         </Style>
+        <Style x:Key="OptimizeBtn" TargetType="Button" BasedOn="{StaticResource ActionBtn}">
+            <Setter Property="Background">
+                <Setter.Value>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                        <GradientStop Color="#4F46E5" Offset="0.0"/>
+                        <GradientStop Color="#7C3AED" Offset="1.0"/>
+                    </LinearGradientBrush>
+                </Setter.Value>
+            </Setter>
+            <Setter Property="BorderBrush" Value="#A78BFA"/>
+            <Setter Property="Foreground" Value="#FFFFFF"/>
+        </Style>
     </Window.Resources>
 
     <Grid Margin="16">
@@ -795,46 +881,70 @@ $script:WpfXaml = @"
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <!-- ROW 0: Header & Public IP / ISP / Grade -->
-        <Border Grid.Row="0" Style="{StaticResource Card}" Margin="0,0,0,12" Padding="16,12">
+        <!-- ROW 0: Header + Public IP + Cloudflare AIM Ratings + Bufferbloat Grade -->
+        <Border Grid.Row="0" Style="{StaticResource Card}" Margin="0,0,0,11" Padding="16,12">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
+
                 <StackPanel Grid.Column="0" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <TextBlock Text="WinJitterLab" FontSize="22" FontWeight="Bold" Foreground="#38BDF8"/>
-                        <TextBlock Text=" v1.4" FontSize="13" Foreground="#64748B" VerticalAlignment="Bottom" Margin="4,0,12,2"/>
+                        <TextBlock Text=" v2.0" FontSize="12.5" Foreground="#64748B" VerticalAlignment="Bottom" Margin="5,0,12,2"/>
                         <Border x:Name="AdminBadge" Background="#1E293B" CornerRadius="6" Padding="8,2" VerticalAlignment="Center">
-                            <TextBlock x:Name="AdminBadgeText" Text="CHECKING..." FontSize="11" FontWeight="Bold" Foreground="#94A3B8"/>
+                            <TextBlock x:Name="AdminBadgeText" Text="CHECKING..." FontSize="10.5" FontWeight="Bold" Foreground="#94A3B8"/>
                         </Border>
                     </StackPanel>
                     <WrapPanel Margin="0,6,0,0">
-                        <TextBlock Text="IP: " Foreground="#6B7280" FontSize="12"/>
-                        <TextBlock x:Name="TxtPublicIp" Text="Detecting..." Foreground="#F3F4F6" FontWeight="SemiBold" FontSize="12" Margin="0,0,16,0"/>
-                        <TextBlock Text="ISP: " Foreground="#6B7280" FontSize="12"/>
-                        <TextBlock x:Name="TxtIsp" Text="Detecting..." Foreground="#E5E7EB" FontSize="12" Margin="0,0,16,0"/>
-                        <TextBlock Text="Nearest Edge: " Foreground="#6B7280" FontSize="12"/>
-                        <TextBlock x:Name="TxtEdge" Text="Detecting..." Foreground="#22D3EE" FontWeight="SemiBold" FontSize="12" Margin="0,0,16,0"/>
-                        <TextBlock Text="NIC: " Foreground="#6B7280" FontSize="12"/>
+                        <TextBlock Text="IP: " Foreground="#64748B" FontSize="12"/>
+                        <TextBlock x:Name="TxtPublicIp" Text="Detecting..." Foreground="#F8FAFC" FontWeight="SemiBold" FontSize="12" Margin="0,0,14,0"/>
+                        <TextBlock Text="ISP: " Foreground="#64748B" FontSize="12"/>
+                        <TextBlock x:Name="TxtIsp" Text="Detecting..." Foreground="#CBD5E1" FontSize="12" Margin="0,0,14,0"/>
+                        <TextBlock Text="Edge: " Foreground="#64748B" FontSize="12"/>
+                        <TextBlock x:Name="TxtEdge" Text="Detecting..." Foreground="#38BDF8" FontWeight="SemiBold" FontSize="12" Margin="0,0,14,0"/>
+                        <TextBlock Text="NIC: " Foreground="#64748B" FontSize="12"/>
                         <TextBlock x:Name="TxtNic" Text="Detecting..." Foreground="#A78BFA" FontWeight="SemiBold" FontSize="12"/>
                     </WrapPanel>
                 </StackPanel>
 
-                <!-- Grade Badge -->
-                <Border Grid.Column="1" x:Name="GradeBox" Background="#0F172A" BorderBrush="#334155" BorderThickness="1.5"
-                        CornerRadius="12" Padding="18,6" MinWidth="112" VerticalAlignment="Center">
+                <!-- Cloudflare AIM Network Quality Ratings -->
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0,14,0">
+                    <Border x:Name="AimGameBox" Background="#0D1528" BorderBrush="#243454" BorderThickness="1" CornerRadius="9" Padding="10,5" Margin="0,0,6,0">
+                        <StackPanel HorizontalAlignment="Center">
+                            <TextBlock Text="CS2 GAMING" FontSize="8.5" FontWeight="Bold" Foreground="#94A3B8" HorizontalAlignment="Center"/>
+                            <TextBlock x:Name="TxtAimGame" Text="--" FontSize="13.5" FontWeight="Bold" Foreground="#64748B" HorizontalAlignment="Center"/>
+                        </StackPanel>
+                    </Border>
+                    <Border x:Name="AimStreamBox" Background="#0D1528" BorderBrush="#243454" BorderThickness="1" CornerRadius="9" Padding="10,5" Margin="0,0,6,0">
+                        <StackPanel HorizontalAlignment="Center">
+                            <TextBlock Text="STREAMING" FontSize="8.5" FontWeight="Bold" Foreground="#94A3B8" HorizontalAlignment="Center"/>
+                            <TextBlock x:Name="TxtAimStream" Text="--" FontSize="13.5" FontWeight="Bold" Foreground="#64748B" HorizontalAlignment="Center"/>
+                        </StackPanel>
+                    </Border>
+                    <Border x:Name="AimRtcBox" Background="#0D1528" BorderBrush="#243454" BorderThickness="1" CornerRadius="9" Padding="10,5">
+                        <StackPanel HorizontalAlignment="Center">
+                            <TextBlock Text="VOICE / RTC" FontSize="8.5" FontWeight="Bold" Foreground="#94A3B8" HorizontalAlignment="Center"/>
+                            <TextBlock x:Name="TxtAimRtc" Text="--" FontSize="13.5" FontWeight="Bold" Foreground="#64748B" HorizontalAlignment="Center"/>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <!-- Bufferbloat Grade Badge -->
+                <Border Grid.Column="2" x:Name="GradeBox" Background="#091020" BorderBrush="#334155" BorderThickness="1.5"
+                        CornerRadius="12" Padding="16,5" MinWidth="104" VerticalAlignment="Center">
                     <StackPanel HorizontalAlignment="Center">
-                        <TextBlock Text="BLOAT GRADE" FontSize="9.5" FontWeight="Bold" Foreground="#9CA3AF" HorizontalAlignment="Center"/>
-                        <TextBlock x:Name="TxtGrade" Text="--" FontSize="30" FontWeight="ExtraBold" Foreground="#64748B" HorizontalAlignment="Center" Margin="0,-2,0,-2"/>
+                        <TextBlock Text="BLOAT GRADE" FontSize="9" FontWeight="Bold" Foreground="#94A3B8" HorizontalAlignment="Center"/>
+                        <TextBlock x:Name="TxtGrade" Text="--" FontSize="29" FontWeight="ExtraBold" Foreground="#64748B" HorizontalAlignment="Center" Margin="0,-2,0,-2"/>
                     </StackPanel>
                 </Border>
             </Grid>
         </Border>
 
-        <!-- ROW 1: 4 Hero Live Readout Cards -->
-        <Grid Grid.Row="1" Margin="0,0,0,12">
+        <!-- ROW 1: 4 Hero Live Cards (Ping & Jitter LEFT | Download & Upload RIGHT) -->
+        <Grid Grid.Row="1" Margin="0,0,0,11">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="10"/>
@@ -845,79 +955,110 @@ $script:WpfXaml = @"
                 <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
 
-            <!-- Live Ping & Jitter Card (Left) -->
+            <!-- Live Ping & Jitter Card (Far Left) -->
             <Border Grid.Column="0" Style="{StaticResource Card}">
                 <StackPanel>
-                    <TextBlock Text="LIVE PING &amp; JITTER" FontSize="10.5" FontWeight="Bold" Foreground="#9CA3AF"/>
-                    <StackPanel Orientation="Horizontal" Margin="0,4,0,2">
-                        <TextBlock x:Name="TxtLivePing" Text="--" FontSize="32" FontWeight="Bold" Foreground="#10B981" FontFamily="Consolas"/>
-                        <TextBlock Text=" ms" FontSize="13" Foreground="#6B7280" VerticalAlignment="Bottom" Margin="2,0,0,6"/>
+                    <TextBlock Text="LIVE PING &amp; JITTER" FontSize="10" FontWeight="Bold" Foreground="#94A3B8"/>
+                    <StackPanel Orientation="Horizontal" Margin="0,3,0,2">
+                        <TextBlock x:Name="TxtLivePing" Text="--" FontSize="31" FontWeight="Bold" Foreground="#10B981" FontFamily="Consolas"/>
+                        <TextBlock Text=" ms" FontSize="12.5" Foreground="#64748B" VerticalAlignment="Bottom" Margin="2,0,0,6"/>
                     </StackPanel>
-                    <TextBlock x:Name="TxtLiveJitter" Text="Jitter: -- ms  |  RFC: -- ms" FontSize="11.5" Foreground="#F59E0B" FontWeight="SemiBold"/>
-                    <TextBlock x:Name="TxtPingRange" Text="Min/Med/P95: -- / -- / -- ms" FontSize="11" Foreground="#9CA3AF" Margin="0,3,0,0"/>
+                    <TextBlock x:Name="TxtLiveJitter" Text="Jitter: -- ms  |  RFC: -- ms" FontSize="11.5" Foreground="#FB923C" FontWeight="SemiBold"/>
+                    <TextBlock x:Name="TxtPingRange" Text="Unloaded Min/Med/P95: --" FontSize="11" Foreground="#94A3B8" Margin="0,3,0,0"/>
                 </StackPanel>
             </Border>
 
-            <!-- Packet Loss & Phase Card (Mid-Left) -->
+            <!-- Packet Loss & Status Card (Mid-Left) -->
             <Border Grid.Column="2" Style="{StaticResource Card}">
                 <StackPanel>
-                    <TextBlock Text="PACKET LOSS &amp; STATUS" FontSize="10.5" FontWeight="Bold" Foreground="#9CA3AF"/>
-                    <StackPanel Orientation="Horizontal" Margin="0,4,0,2">
-                        <TextBlock x:Name="TxtLossPct" Text="0.0%" FontSize="32" FontWeight="Bold" Foreground="#10B981" FontFamily="Consolas"/>
-                        <TextBlock x:Name="TxtLossCounts" Text="  (0 / 0)" FontSize="12" Foreground="#6B7280" VerticalAlignment="Bottom" Margin="2,0,0,6"/>
+                    <TextBlock Text="PACKET LOSS &amp; STATUS" FontSize="10" FontWeight="Bold" Foreground="#94A3B8"/>
+                    <StackPanel Orientation="Horizontal" Margin="0,3,0,2">
+                        <TextBlock x:Name="TxtLossPct" Text="0.0%" FontSize="31" FontWeight="Bold" Foreground="#10B981" FontFamily="Consolas"/>
+                        <TextBlock x:Name="TxtLossCounts" Text="  (0 / 0)" FontSize="12" Foreground="#64748B" VerticalAlignment="Bottom" Margin="2,0,0,6"/>
                     </StackPanel>
-                    <TextBlock x:Name="TxtPhase" Text="IDLE - Ready to test" FontSize="11.5" Foreground="#22D3EE" FontWeight="SemiBold"/>
-                    <TextBlock x:Name="TxtTargetLabel" Text="Target: Auto-selecting closest..." FontSize="11" Foreground="#9CA3AF" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock x:Name="TxtPhase" Text="IDLE - Ready to test" FontSize="11.5" Foreground="#38BDF8" FontWeight="SemiBold"/>
+                    <TextBlock x:Name="TxtTargetLabel" Text="Target: Scanning closest..." FontSize="11" Foreground="#94A3B8" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"/>
                 </StackPanel>
             </Border>
 
             <!-- Download Card (Mid-Right) -->
             <Border Grid.Column="4" Style="{StaticResource Card}">
                 <StackPanel>
-                    <TextBlock Text="DOWNLOAD SPEED" FontSize="10.5" FontWeight="Bold" Foreground="#9CA3AF"/>
-                    <StackPanel Orientation="Horizontal" Margin="0,4,0,4">
-                        <TextBlock x:Name="TxtDlMbps" Text="0.0" FontSize="32" FontWeight="Bold" Foreground="#22D3EE" FontFamily="Consolas"/>
-                        <TextBlock Text=" Mbps" FontSize="13" Foreground="#6B7280" VerticalAlignment="Bottom" Margin="2,0,0,6"/>
+                    <TextBlock Text="DOWNLOAD SPEED" FontSize="10" FontWeight="Bold" Foreground="#94A3B8"/>
+                    <StackPanel Orientation="Horizontal" Margin="0,3,0,4">
+                        <TextBlock x:Name="TxtDlMbps" Text="0.0" FontSize="31" FontWeight="Bold" Foreground="#38BDF8" FontFamily="Consolas"/>
+                        <TextBlock Text=" Mbps" FontSize="12.5" Foreground="#64748B" VerticalAlignment="Bottom" Margin="2,0,0,6"/>
                     </StackPanel>
-                    <ProgressBar x:Name="BarDl" Height="5" Minimum="0" Maximum="1200" Value="0" Background="#1F2937" Foreground="#22D3EE" BorderThickness="0"/>
-                    <TextBlock x:Name="TxtDlBloat" Text="DL Active Bloat: --" FontSize="11.5" Foreground="#9CA3AF" Margin="0,6,0,0"/>
+                    <ProgressBar x:Name="BarDl" Height="5" Minimum="0" Maximum="1200" Value="0" Background="#1E293B" Foreground="#38BDF8" BorderThickness="0"/>
+                    <TextBlock x:Name="TxtDlBloat" Text="DL Active: --" FontSize="11.5" Foreground="#94A3B8" Margin="0,6,0,0"/>
                 </StackPanel>
             </Border>
 
             <!-- Upload Card (Far Right) -->
             <Border Grid.Column="6" Style="{StaticResource Card}">
                 <StackPanel>
-                    <TextBlock Text="UPLOAD SPEED" FontSize="10.5" FontWeight="Bold" Foreground="#9CA3AF"/>
-                    <StackPanel Orientation="Horizontal" Margin="0,4,0,4">
-                        <TextBlock x:Name="TxtUlMbps" Text="0.0" FontSize="32" FontWeight="Bold" Foreground="#A78BFA" FontFamily="Consolas"/>
-                        <TextBlock Text=" Mbps" FontSize="13" Foreground="#6B7280" VerticalAlignment="Bottom" Margin="2,0,0,6"/>
+                    <TextBlock Text="UPLOAD SPEED" FontSize="10" FontWeight="Bold" Foreground="#94A3B8"/>
+                    <StackPanel Orientation="Horizontal" Margin="0,3,0,4">
+                        <TextBlock x:Name="TxtUlMbps" Text="0.0" FontSize="31" FontWeight="Bold" Foreground="#A78BFA" FontFamily="Consolas"/>
+                        <TextBlock Text=" Mbps" FontSize="12.5" Foreground="#64748B" VerticalAlignment="Bottom" Margin="2,0,0,6"/>
                     </StackPanel>
-                    <ProgressBar x:Name="BarUl" Height="5" Minimum="0" Maximum="1200" Value="0" Background="#1F2937" Foreground="#A78BFA" BorderThickness="0"/>
-                    <TextBlock x:Name="TxtUlBloat" Text="UL Active Bloat: --" FontSize="11.5" Foreground="#9CA3AF" Margin="0,6,0,0"/>
+                    <ProgressBar x:Name="BarUl" Height="5" Minimum="0" Maximum="1200" Value="0" Background="#1E293B" Foreground="#A78BFA" BorderThickness="0"/>
+                    <TextBlock x:Name="TxtUlBloat" Text="UL Active: --" FontSize="11.5" Foreground="#94A3B8" Margin="0,6,0,0"/>
                 </StackPanel>
             </Border>
         </Grid>
 
-        <!-- ROW 2: Main Content (Left: Live Chart + Verdict | Right: Closest Servers) -->
-        <Grid Grid.Row="2" Margin="0,0,0,12">
+        <!-- ROW 2: Main Split (Left: 3-Stage Stepper + 60Hz Line Graph + Stage Breakdown | Right: Closest Servers) -->
+        <Grid Grid.Row="2" Margin="0,0,0,11">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="2.1*"/>
+                <ColumnDefinition Width="2.15*"/>
                 <ColumnDefinition Width="12"/>
                 <ColumnDefinition Width="1*"/>
             </Grid.ColumnDefinitions>
 
-            <!-- Left: Live Oscilloscope + Hop Breakdown -->
             <Border Grid.Column="0" Style="{StaticResource Card}">
                 <Grid>
                     <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="*"/>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
 
-                    <DockPanel Grid.Row="0" Margin="0,0,0,8">
-                        <TextBlock Text="REAL-TIME 60Hz LATENCY &amp; JITTER TELEMETRY" FontSize="11" FontWeight="Bold" Foreground="#94A3B8" VerticalAlignment="Center"/>
+                    <!-- 3-Phase Live Stepper Bar -->
+                    <Grid Grid.Row="0" Margin="0,0,0,9">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="8"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="8"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+
+                        <Border x:Name="Step1Box" Grid.Column="0" Style="{StaticResource SubCard}">
+                            <StackPanel>
+                                <TextBlock Text="1. UNLOADED BASELINE" FontSize="9.5" FontWeight="Bold" Foreground="#10B981"/>
+                                <TextBlock x:Name="TxtStep1" Text="Waiting..." FontSize="12" FontWeight="SemiBold" Foreground="#E2E8F0" FontFamily="Consolas" Margin="0,2,0,0"/>
+                            </StackPanel>
+                        </Border>
+                        <Border x:Name="Step2Box" Grid.Column="2" Style="{StaticResource SubCard}">
+                            <StackPanel>
+                                <TextBlock Text="2. DOWNLOAD LOAD" FontSize="9.5" FontWeight="Bold" Foreground="#38BDF8"/>
+                                <TextBlock x:Name="TxtStep2" Text="Waiting..." FontSize="12" FontWeight="SemiBold" Foreground="#E2E8F0" FontFamily="Consolas" Margin="0,2,0,0"/>
+                            </StackPanel>
+                        </Border>
+                        <Border x:Name="Step3Box" Grid.Column="4" Style="{StaticResource SubCard}">
+                            <StackPanel>
+                                <TextBlock Text="3. UPLOAD LOAD" FontSize="9.5" FontWeight="Bold" Foreground="#A78BFA"/>
+                                <TextBlock x:Name="TxtStep3" Text="Waiting..." FontSize="12" FontWeight="SemiBold" Foreground="#E2E8F0" FontFamily="Consolas" Margin="0,2,0,0"/>
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+
+                    <!-- Chart Legend -->
+                    <DockPanel Grid.Row="1" Margin="0,0,0,6">
+                        <TextBlock Text="60Hz CLOUDFLARE-STYLE LATENCY &amp; JITTER TELEMETRY" FontSize="10.5" FontWeight="Bold" Foreground="#94A3B8" VerticalAlignment="Center"/>
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                             <Rectangle Width="12" Height="2.5" Fill="#38BDF8" RadiusX="1" RadiusY="1" VerticalAlignment="Center" Margin="0,0,5,0"/>
                             <TextBlock Text="Ping (ms)" FontSize="11" Foreground="#CBD5E1" Margin="0,0,14,0"/>
@@ -927,18 +1068,19 @@ $script:WpfXaml = @"
                         </StackPanel>
                     </DockPanel>
 
-                    <Border Grid.Row="1" BorderBrush="#1E304F" BorderThickness="1" CornerRadius="10" ClipToBounds="True">
+                    <!-- 60Hz Smooth Dual-Line Canvas -->
+                    <Border Grid.Row="2" BorderBrush="#1E3050" BorderThickness="1" CornerRadius="10" ClipToBounds="True">
                         <Border.Background>
                             <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                                <GradientStop Color="#080E1D" Offset="0.0"/>
-                                <GradientStop Color="#0B1326" Offset="1.0"/>
+                                <GradientStop Color="#070D1D" Offset="0.0"/>
+                                <GradientStop Color="#0B142B" Offset="1.0"/>
                             </LinearGradientBrush>
                         </Border.Background>
-                        <Canvas x:Name="ChartCanvas" Background="Transparent" MinHeight="230"/>
+                        <Canvas x:Name="ChartCanvas" Background="Transparent" MinHeight="210"/>
                     </Border>
 
-                    <!-- Hop-by-Hop Telemetry Strip -->
-                    <Grid Grid.Row="2" Margin="0,10,0,6">
+                    <!-- Hop-by-Hop Breakdown -->
+                    <Grid Grid.Row="3" Margin="0,9,0,6">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="8"/>
@@ -946,35 +1088,35 @@ $script:WpfXaml = @"
                             <ColumnDefinition Width="8"/>
                             <ColumnDefinition Width="*"/>
                         </Grid.ColumnDefinitions>
-                        <Border Grid.Column="0" Background="#0D1320" BorderBrush="#1F2937" BorderThickness="1" CornerRadius="8" Padding="10,6">
+                        <Border Grid.Column="0" Style="{StaticResource SubCard}">
                             <StackPanel>
-                                <TextBlock x:Name="LblHop1" Text="ROUTER LAN" FontSize="9.5" FontWeight="Bold" Foreground="#6B7280"/>
-                                <TextBlock x:Name="TxtHop1" Text="-- ms" FontSize="13" FontWeight="SemiBold" Foreground="#E5E7EB" FontFamily="Consolas"/>
+                                <TextBlock x:Name="LblHop1" Text="ROUTER LAN" FontSize="9" FontWeight="Bold" Foreground="#64748B"/>
+                                <TextBlock x:Name="TxtHop1" Text="-- ms" FontSize="12.5" FontWeight="SemiBold" Foreground="#E2E8F0" FontFamily="Consolas"/>
                             </StackPanel>
                         </Border>
-                        <Border Grid.Column="2" Background="#0D1320" BorderBrush="#1F2937" BorderThickness="1" CornerRadius="8" Padding="10,6">
+                        <Border Grid.Column="2" Style="{StaticResource SubCard}">
                             <StackPanel>
-                                <TextBlock x:Name="LblHop2" Text="ISP HOP 2" FontSize="9.5" FontWeight="Bold" Foreground="#6B7280"/>
-                                <TextBlock x:Name="TxtHop2" Text="-- ms" FontSize="13" FontWeight="SemiBold" Foreground="#E5E7EB" FontFamily="Consolas"/>
+                                <TextBlock x:Name="LblHop2" Text="ISP HOP 2" FontSize="9" FontWeight="Bold" Foreground="#64748B"/>
+                                <TextBlock x:Name="TxtHop2" Text="-- ms" FontSize="12.5" FontWeight="SemiBold" Foreground="#E2E8F0" FontFamily="Consolas"/>
                             </StackPanel>
                         </Border>
-                        <Border Grid.Column="4" Background="#0D1320" BorderBrush="#1F2937" BorderThickness="1" CornerRadius="8" Padding="10,6">
+                        <Border Grid.Column="4" Style="{StaticResource SubCard}">
                             <StackPanel>
-                                <TextBlock x:Name="LblHop3" Text="CLOSEST TARGET" FontSize="9.5" FontWeight="Bold" Foreground="#6B7280"/>
-                                <TextBlock x:Name="TxtHop3" Text="-- ms" FontSize="13" FontWeight="SemiBold" Foreground="#22D3EE" FontFamily="Consolas"/>
+                                <TextBlock x:Name="LblHop3" Text="CLOSEST TARGET" FontSize="9" FontWeight="Bold" Foreground="#64748B"/>
+                                <TextBlock x:Name="TxtHop3" Text="-- ms" FontSize="12.5" FontWeight="SemiBold" Foreground="#38BDF8" FontFamily="Consolas"/>
                             </StackPanel>
                         </Border>
                     </Grid>
 
-                    <!-- Automated Diagnosis Box -->
-                    <Border Grid.Row="3" Background="#0D1525" BorderBrush="#1E3A5F" BorderThickness="1" CornerRadius="8" Padding="10,8">
-                        <TextBlock x:Name="TxtVerdict" Text="Click 'Start Full Test' to measure Unloaded -> Download Load -> Upload Load and pinpoint any bufferbloat."
+                    <!-- Verdict Box -->
+                    <Border Grid.Row="4" Background="#0D162B" BorderBrush="#233C66" BorderThickness="1" CornerRadius="9" Padding="10,7">
+                        <TextBlock x:Name="TxtVerdict" Text="Click 'Start Full Test' to run 1. Unloaded -> 2. Download Load -> 3. Upload Load with Cloudflare AIM ratings."
                                    FontSize="12" Foreground="#CBD5E1" TextWrapping="Wrap"/>
                     </Border>
                 </Grid>
             </Border>
 
-            <!-- Right: Closest Servers List -->
+            <!-- Right: Auto-Ranked Closest Servers -->
             <Border Grid.Column="2" Style="{StaticResource Card}">
                 <Grid>
                     <Grid.RowDefinitions>
@@ -983,12 +1125,12 @@ $script:WpfXaml = @"
                         <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
                     <DockPanel Grid.Row="0" Margin="0,0,0,8">
-                        <TextBlock Text="CLOSEST SERVERS (AUTO-RANKED)" FontSize="10.5" FontWeight="Bold" Foreground="#9CA3AF" VerticalAlignment="Center"/>
-                        <Button x:Name="BtnScanServers" Content="Rescan" Style="{StaticResource ActionBtn}" Padding="8,3" FontSize="11" HorizontalAlignment="Right"/>
+                        <TextBlock Text="CLOSEST SERVERS (AUTO-RANKED)" FontSize="10.5" FontWeight="Bold" Foreground="#94A3B8" VerticalAlignment="Center"/>
+                        <Button x:Name="BtnScanServers" Content="Rescan" Style="{StaticResource ActionBtn}" Padding="9,4" FontSize="11" HorizontalAlignment="Right"/>
                     </DockPanel>
 
-                    <ListBox x:Name="LstServers" Grid.Row="1" Background="#070B12" BorderBrush="#1E293B" BorderThickness="1"
-                             Foreground="#E5E7EB" FontFamily="Consolas" FontSize="12" Padding="4"
+                    <ListBox x:Name="LstServers" Grid.Row="1" Background="#070D1B" BorderBrush="#1E2F4E" BorderThickness="1"
+                             Foreground="#E2E8F0" FontFamily="Consolas" FontSize="12" Padding="4"
                              ScrollViewer.HorizontalScrollBarVisibility="Disabled">
                         <ListBox.ItemContainerStyle>
                             <Style TargetType="ListBoxItem">
@@ -1011,34 +1153,33 @@ $script:WpfXaml = @"
                             <ColumnDefinition Width="6"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <TextBox x:Name="TxtCustomIp" Grid.Column="0" Background="#070B12" Foreground="#F3F4F6"
-                                 BorderBrush="#374151" BorderThickness="1" Padding="8,6" FontSize="12"
-                                 Text="" ToolTip="Enter custom IP or hostname"/>
+                        <TextBox x:Name="TxtCustomIp" Grid.Column="0" Background="#070D1B" Foreground="#F8FAFC"
+                                 BorderBrush="#334155" BorderThickness="1" Padding="8,6" FontSize="12"
+                                 Text="" ToolTip="Enter custom CS2 server IP or hostname"/>
                         <Button x:Name="BtnUseCustom" Grid.Column="2" Content="Use IP" Style="{StaticResource ActionBtn}" Padding="10,6" FontSize="11.5"/>
                     </Grid>
                 </Grid>
             </Border>
         </Grid>
 
-        <!-- ROW 3: Action Controls & Safe Optimizer Bar -->
-        <Border Grid.Row="3" Style="{StaticResource Card}" Padding="12,10" Margin="0,0,0,8">
+        <!-- ROW 3: Clean Action Bar (Test Controls LEFT | 1-Click Optimize & Revert RIGHT) -->
+        <Border Grid.Row="3" Style="{StaticResource Card}" Padding="14,10" Margin="0,0,0,7">
             <DockPanel>
                 <StackPanel Orientation="Horizontal" DockPanel.Dock="Left" VerticalAlignment="Center">
-                    <Button x:Name="BtnFullTest" Content="Start Full Test" Style="{StaticResource PrimaryBtn}" Margin="0,0,8,0"/>
-                    <CheckBox x:Name="ChkLoopTest" Content="Continuous Loop" Foreground="#CBD5E1" FontSize="12" VerticalAlignment="Center" Margin="0,0,10,0" ToolTip="Continuously repeat Unloaded -> Download -> Upload tests until stopped"/>
-                    <Button x:Name="BtnLiveMon"  Content="Live 60Hz Monitor" Style="{StaticResource MonitorBtn}" Margin="0,0,12,0"/>
+                    <Button x:Name="BtnFullTest" Content="Start Full Test" Style="{StaticResource PrimaryBtn}" Margin="0,0,10,0"/>
+                    <CheckBox x:Name="ChkLoopTest" Content="Continuous Loop" Foreground="#CBD5E1" FontSize="12" VerticalAlignment="Center" Margin="0,0,14,0" ToolTip="Continuously repeat 1. Unloaded -> 2. Download -> 3. Upload until stopped"/>
+                    <Button x:Name="BtnLiveMon" Content="Live 60Hz Monitor" Style="{StaticResource MonitorBtn}"/>
                 </StackPanel>
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                    <Button x:Name="BtnOneClick" Content="1-Click Optimize" Style="{StaticResource ActionBtn}" Background="#4F46E5" BorderBrush="#818CF8" Foreground="#FFFFFF" Margin="0,0,6,0" ToolTip="Applies our proven top fixes: Low-Jitter NIC + TX=512 + ms_pacer Off + Safe BBRv2 + Kernel Pacing (auto-backup &amp; loopback test)"/>
-                    <Button x:Name="BtnToggle1G" Content="1G / 2.5G Toggle" Style="{StaticResource ActionBtn}" Margin="0,0,6,0" ToolTip="Toggles 1.0 Gbps Full Duplex vs Auto Negotiation (fixes ~1G over-provisioned fiber ISP BNG download bloat)"/>
-                    <Button x:Name="BtnRevert"   Content="Factory Revert" Style="{StaticResource ActionBtn}" Foreground="#FBBF24" BorderBrush="#78350F" ToolTip="Restores your exact original settings from baseline_backup.json"/>
+                    <Button x:Name="BtnOneClick" Content="1-Click Optimize (CS2 Optimal)" Style="{StaticResource OptimizeBtn}" Margin="0,0,8,0" ToolTip="Scans and saves every default value of your PC first, then applies the complete vendor-agnostic CS2 low-jitter &amp; bufferbloat stack"/>
+                    <Button x:Name="BtnRevert" Content="Restore" Style="{StaticResource ActionBtn}" Foreground="#FBBF24" BorderBrush="#92400E" ToolTip="Restores every original value scanned from your PC before optimization (original_machine_defaults.json)"/>
                 </StackPanel>
             </DockPanel>
         </Border>
 
         <!-- ROW 4: Live Log Footer -->
-        <TextBlock Grid.Row="4" x:Name="TxtFooterLog" Text="Initializing topology &amp; scanning closest servers..."
-                   FontSize="11.5" Foreground="#6B7280" FontFamily="Consolas" TextTrimming="CharacterEllipsis"/>
+        <TextBlock Grid.Row="4" x:Name="TxtFooterLog" Text="Initializing topology &amp; scanning closest CS2 / DNS servers..."
+                   FontSize="11.5" Foreground="#64748B" FontFamily="Consolas" TextTrimming="CharacterEllipsis"/>
     </Grid>
 </Window>
 "@
@@ -1049,77 +1190,80 @@ function Start-WinJitterLabGui {
     $reader = New-Object System.Xml.XmlNodeReader ([xml]$script:WpfXaml)
     $win    = [Windows.Markup.XamlReader]::Load($reader)
 
-    # Bind controls
     $ctl = @{}
     foreach ($name in @(
-        'AdminBadge','AdminBadgeText','TxtPublicIp','TxtIsp','TxtEdge','TxtNic','GradeBox','TxtGrade',
-        'TxtDlMbps','BarDl','TxtDlBloat','TxtUlMbps','BarUl','TxtUlBloat',
+        'AdminBadge','AdminBadgeText','TxtPublicIp','TxtIsp','TxtEdge','TxtNic',
+        'AimGameBox','TxtAimGame','AimStreamBox','TxtAimStream','AimRtcBox','TxtAimRtc','GradeBox','TxtGrade',
         'TxtLivePing','TxtLiveJitter','TxtPingRange','TxtLossPct','TxtLossCounts','TxtPhase','TxtTargetLabel',
+        'TxtDlMbps','BarDl','TxtDlBloat','TxtUlMbps','BarUl','TxtUlBloat',
+        'Step1Box','TxtStep1','Step2Box','TxtStep2','Step3Box','TxtStep3',
         'ChartCanvas','TxtChartScale','LblHop1','TxtHop1','LblHop2','TxtHop2','LblHop3','TxtHop3','TxtVerdict',
         'BtnScanServers','LstServers','TxtCustomIp','BtnUseCustom',
-        'BtnFullTest','ChkLoopTest','BtnLiveMon','BtnOneClick','BtnToggle1G','BtnRevert','TxtFooterLog'
+        'BtnFullTest','ChkLoopTest','BtnLiveMon','BtnOneClick','BtnRevert','TxtFooterLog'
     )) {
         $ctl[$name] = $win.FindName($name)
     }
 
-    $isAdmin = Test-IsAdmin
-    if ($isAdmin) {
-        $ctl.AdminBadge.Background = [Windows.Media.BrushConverter]::new().ConvertFrom('#064E3B')
-        $ctl.AdminBadgeText.Text = 'ADMIN MODE'
-        $ctl.AdminBadgeText.Foreground = [Windows.Media.BrushConverter]::new().ConvertFrom('#34D399')
+    $brushConv = New-Object Windows.Media.BrushConverter
+    if (Test-IsAdmin) {
+        $ctl.AdminBadge.Background     = $brushConv.ConvertFrom('#064E3B')
+        $ctl.AdminBadgeText.Text       = 'ADMIN MODE'
+        $ctl.AdminBadgeText.Foreground = $brushConv.ConvertFrom('#34D399')
     } else {
-        $ctl.AdminBadge.Background = [Windows.Media.BrushConverter]::new().ConvertFrom('#451A03')
-        $ctl.AdminBadgeText.Text = 'READ-ONLY (Run as Admin to tune)'
-        $ctl.AdminBadgeText.Foreground = [Windows.Media.BrushConverter]::new().ConvertFrom('#FBBF24')
+        $ctl.AdminBadge.Background     = $brushConv.ConvertFrom('#451A03')
+        $ctl.AdminBadgeText.Text       = 'READ-ONLY (Run as Admin to Optimize)'
+        $ctl.AdminBadgeText.Foreground = $brushConv.ConvertFrom('#FBBF24')
     }
 
-    # Thread-safe shared state between background worker runspace & 100ms WPF DispatcherTimer
     $state = [hashtable]::Synchronized(@{
-        Running        = $false
-        Mode           = 'IDLE'
-        Cancel         = $false
-        LoopEnabled    = $false
-        RunCount       = 0
-        Phase          = 'IDLE - Ready to test'
-        PublicIp       = 'Detecting...'
-        Isp            = 'Detecting...'
-        Edge           = 'Detecting...'
-        NicText        = 'Detecting...'
-        Gateway        = $null
-        IspHop         = $null
-        LinkSpeed      = ''
-        TargetIp       = '1.1.1.1'
-        TargetName     = 'Cloudflare (1.1.1.1)'
-        ServersReady   = $false
-        ServersList    = @()
-        DlMbps         = 0.0
-        UlMbps         = 0.0
-        DlBloatText    = 'DL Active Bloat: --'
-        UlBloatText    = 'UL Active Bloat: --'
-        LivePing       = $null
-        AvgJit         = $null
-        RfcJit         = $null
-        MinPing        = $null
-        MedPing        = $null
-        P95Ping        = $null
-        Sent           = 0
-        Lost           = 0
-        Grade          = '--'
-        GradeColor     = '#64748B'
-        Hop1Text       = '-- ms'
-        Hop2Text       = '-- ms'
-        Hop3Text       = '-- ms'
-        Verdict        = "Click 'Start Full Test' to measure Unloaded -> Download Load -> Upload Load and pinpoint any bufferbloat."
-        Footer         = 'Scanning public IP, topology, and closest servers...'
-        PingHistory    = (New-Object System.Collections.ArrayList)   # max 120 points
-        JitterHistory  = (New-Object System.Collections.ArrayList)   # max 120 points
-        ActiveWorker   = $null
-        ActivePs       = $null
+        Running            = $false
+        Mode               = 'IDLE'
+        ActiveStep         = 0
+        Cancel             = $false
+        LoopEnabled        = $false
+        RunCount           = 0
+        Phase              = 'IDLE - Ready to test'
+        PublicIp           = 'Detecting...'
+        Isp                = 'Detecting...'
+        Edge               = 'Detecting...'
+        NicText            = 'Detecting...'
+        Gateway            = $null
+        IspHop             = $null
+        LinkSpeed          = ''
+        DetectedBng1G      = $false
+        TargetIp           = '1.1.1.1'
+        TargetName         = 'Cloudflare (1.1.1.1)'
+        ServersReady       = $false
+        ServersList        = @()
+        DlMbps             = 0.0
+        UlMbps             = 0.0
+        DlBloatText        = 'DL Active: --'
+        UlBloatText        = 'UL Active: --'
+        Step1Text          = 'Waiting...'
+        Step2Text          = 'Waiting...'
+        Step3Text          = 'Waiting...'
+        LivePing           = $null
+        AvgJit             = $null
+        RfcJit             = $null
+        RangeText          = 'Unloaded Min/Med/P95: --'
+        Sent               = 0
+        Lost               = 0
+        Grade              = '--'
+        GradeColor         = '#64748B'
+        AimGame            = '--'
+        AimStream          = '--'
+        AimRtc             = '--'
+        Hop1Text           = '-- ms'
+        Hop2Text           = '-- ms'
+        Hop3Text           = '-- ms'
+        Verdict            = "Click 'Start Full Test' to run 1. Unloaded -> 2. Download Load -> 3. Upload Load with Cloudflare AIM ratings."
+        Footer             = 'Scanning Public IP, topology, and closest CS2 / DNS servers...'
+        PingHistory        = (New-Object System.Collections.ArrayList)
+        JitterHistory      = (New-Object System.Collections.ArrayList)
+        PhaseHistory       = (New-Object System.Collections.ArrayList) # 1=Unloaded, 2=DL, 3=UL
+        ActiveWorker       = $null
     })
 
-    $brushConv = New-Object Windows.Media.BrushConverter
-
-    # Helper to launch background PowerShell runspace cleanly
     $startBgTask = {
         param([scriptblock]$Script, [object[]]$ArgsList)
         $ps = [PowerShell]::Create()
@@ -1129,13 +1273,11 @@ function Start-WinJitterLabGui {
         return [PSCustomObject]@{ PS = $ps; Async = $async }
     }
 
-    # --- Startup Discovery Task (IP / ISP / Edge / Topology / Closest Servers) ---
+    # --- Startup Discovery Worker ---
     $scanServersBlock = {
         param($S)
         [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-        $S.Footer = 'Detecting Public IP, ISP, nearest edge & network topology...'
-
-        # 1. NIC & Gateway
+        $S.Footer = 'Detecting Public IP, ISP, nearest Cloudflare edge & network topology...'
         try {
             $upNics = Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' }
             if (-not $upNics) { $upNics = Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' } }
@@ -1145,20 +1287,16 @@ function Start-WinJitterLabGui {
                 $S.NicText = "$($nic.Name) ($($nic.LinkSpeed))"
                 $S.LinkSpeed = [string]$nic.LinkSpeed
                 $cfg = Get-NetIPConfiguration -InterfaceIndex $nic.ifIndex -ErrorAction SilentlyContinue
-                if ($cfg -and $cfg.IPv4DefaultGateway) {
-                    $S.Gateway = ($cfg.IPv4DefaultGateway | Select-Object -First 1).NextHop
-                }
+                if ($cfg -and $cfg.IPv4DefaultGateway) { $S.Gateway = ($cfg.IPv4DefaultGateway | Select-Object -First 1).NextHop }
             }
         } catch {}
 
-        # 2. Public IP + ISP + Nearest Cloudflare Edge
         try {
             $ipInfo = Invoke-RestMethod -Uri 'https://ipinfo.io/json' -TimeoutSec 4 -ErrorAction Stop
             $S.PublicIp = $ipInfo.ip
             $S.Isp      = "$($ipInfo.org) ($($ipInfo.city), $($ipInfo.country))"
-        } catch {
-            $S.PublicIp = 'Unavailable'; $S.Isp = 'Unavailable'
-        }
+        } catch { $S.PublicIp = 'Unavailable'; $S.Isp = 'Unavailable' }
+
         try {
             $req = [System.Net.HttpWebRequest]::Create('https://speed.cloudflare.com/__down?bytes=0')
             $req.UserAgent = 'Mozilla/5.0'; $req.Timeout = 4000
@@ -1168,7 +1306,6 @@ function Start-WinJitterLabGui {
             $r.Close()
         } catch { $S.Edge = 'Cloudflare Anycast' }
 
-        # 3. ISP Hop 2 via fast tracert
         try {
             $trace = & tracert.exe -d -h 4 -w 300 1.1.1.1 2>$null
             foreach ($line in $trace) {
@@ -1181,25 +1318,23 @@ function Start-WinJitterLabGui {
             }
         } catch {}
 
-        # 4. Auto-scan & rank closest global DNS + Gaming relays in parallel
-        $S.Footer = 'Pinging regional DNS & gaming relays to find closest servers...'
+        $S.Footer = 'Scanning closest DNS & Valve CS2 servers...'
         $candidates = @(
             @{ Name = 'Cloudflare Anycast';   IP = '1.1.1.1' }
             @{ Name = 'Google DNS';           IP = '8.8.8.8' }
             @{ Name = 'Quad9 DNS';            IP = '9.9.9.9' }
-            @{ Name = 'Valve EU Amsterdam';   IP = '155.133.248.34' }
-            @{ Name = 'Valve EU Frankfurt';   IP = '155.133.226.68' }
-            @{ Name = 'Valve EU London';      IP = '162.254.196.65' }
-            @{ Name = 'Valve EU Vienna';      IP = '146.66.155.1' }
-            @{ Name = 'Valve EU Stockholm';   IP = '162.254.199.169' }
-            @{ Name = 'Valve EU Warsaw';      IP = '155.133.230.34' }
-            @{ Name = 'Valve NA Virginia';    IP = '162.254.192.100' }
-            @{ Name = 'Valve NA Chicago';     IP = '162.254.193.46' }
-            @{ Name = 'Valve NA Los Angeles'; IP = '162.254.195.44' }
-            @{ Name = 'Valve Asia Singapore'; IP = '103.28.54.16' }
-            @{ Name = 'Valve Asia Tokyo';     IP = '155.133.245.1' }
+            @{ Name = 'Valve CS2 Amsterdam';  IP = '155.133.248.34' }
+            @{ Name = 'Valve CS2 Frankfurt';  IP = '155.133.226.68' }
+            @{ Name = 'Valve CS2 London';     IP = '162.254.196.65' }
+            @{ Name = 'Valve CS2 Vienna';     IP = '146.66.155.1' }
+            @{ Name = 'Valve CS2 Stockholm';  IP = '162.254.199.169' }
+            @{ Name = 'Valve CS2 Warsaw';     IP = '155.133.230.34' }
+            @{ Name = 'Valve CS2 Virginia';   IP = '162.254.192.100' }
+            @{ Name = 'Valve CS2 Chicago';    IP = '162.254.193.46' }
+            @{ Name = 'Valve CS2 LosAngeles'; IP = '162.254.195.44' }
+            @{ Name = 'Valve CS2 Singapore';  IP = '103.28.54.16' }
+            @{ Name = 'Valve CS2 Tokyo';      IP = '155.133.245.1' }
         )
-
         $pool = [RunspaceFactory]::CreateRunspacePool(1, 14)
         $pool.Open()
         $pingOne = {
@@ -1211,20 +1346,16 @@ function Start-WinJitterLabGui {
             $vals = New-Object System.Collections.Generic.List[double]
             for ($i = 0; $i -lt 4; $i++) {
                 try {
-                    $sw.Restart()
-                    $rep = $p.Send($IP, 350, $buf, $opts)
-                    $sw.Stop()
+                    $sw.Restart(); $rep = $p.Send($IP, 350, $buf, $opts); $sw.Stop()
                     if ($rep.Status -eq 'Success' -and $i -gt 0) { $vals.Add($sw.Elapsed.TotalMilliseconds) }
                 } catch {}
-                Start-Sleep -Milliseconds 20
+                Start-Sleep -Milliseconds 15
             }
             if ($vals.Count -gt 0) {
-                $avg = ($vals | Measure-Object -Average).Average
-                return [PSCustomObject]@{ Name = $Name; IP = $IP; PingMs = [Math]::Round($avg, 1) }
+                return [PSCustomObject]@{ Name = $Name; IP = $IP; PingMs = [Math]::Round(($vals | Measure-Object -Average).Average, 1) }
             }
             return $null
         }
-
         $handles = @()
         foreach ($c in $candidates) {
             $ps = [PowerShell]::Create(); $ps.RunspacePool = $pool
@@ -1237,7 +1368,6 @@ function Start-WinJitterLabGui {
             $h.PS.Dispose()
         }
         $pool.Close(); $pool.Dispose()
-
         $ranked = $ranked | Sort-Object PingMs
         $S.ServersList = @($ranked)
         if ($ranked.Count -gt 0) {
@@ -1247,19 +1377,16 @@ function Start-WinJitterLabGui {
             $S.Hop3Text   = "$($best.PingMs) ms"
         }
         $S.ServersReady = $true
-        $S.Footer = "Ready! Closest server auto-selected: $($S.TargetName). Click 'Start Full Test' or 'Live Monitor'."
+        $S.Footer = "Ready! Closest server: $($S.TargetName). Click 'Start Full Test' to run Unloaded -> Download -> Upload."
     }
 
-    # --- Full Speedtest + Bufferbloat Worker (Unloaded -> DL Load -> UL Load) ---
+    # --- Full 3-Phase Speedtest + Bufferbloat + Cloudflare AIM Worker (Native C# SpeedEngine) ---
     $fullTestBlock = {
         param($S)
-        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-        [Net.ServicePointManager]::DefaultConnectionLimit = 64
-
-        $S.Running     = $true
-        $S.Mode        = 'FULL'
-        $S.Cancel      = $false
-        $S.RunCount    = 0
+        $S.Running  = $true
+        $S.Mode     = 'FULL'
+        $S.Cancel   = $false
+        $S.RunCount = 0
 
         $calcStats = {
             param([double[]]$Arr)
@@ -1272,298 +1399,282 @@ function Start-WinJitterLabGui {
             return [PSCustomObject]@{ Min=$min; Med=$med; P95=$p95; Max=$max; AvgJit=$aj; RfcJit=$rf; Spread95=($p95-$min) }
         }
 
-        $recordProbe = {
-            param([double]$Ms, [ref]$PrevMs, [ref]$RfcVal, $AllList)
-            $AllList.Add($Ms)
-            $jit = if ($PrevMs.Value -ge 0) { [Math]::Abs($Ms - $PrevMs.Value) } else { 0.0 }
-            if ($PrevMs.Value -ge 0) { $RfcVal.Value = $RfcVal.Value + ($jit - $RfcVal.Value) / 16.0 }
-            $PrevMs.Value = $Ms
-            $S.LivePing = $Ms
-            $S.RfcJit   = $RfcVal.Value
-            [void]$S.PingHistory.Add($Ms)
-            [void]$S.JitterHistory.Add($jit)
-            while ($S.PingHistory.Count -gt 180)   { $S.PingHistory.RemoveAt(0) }
-            while ($S.JitterHistory.Count -gt 180) { $S.JitterHistory.RemoveAt(0) }
-            $st = & $calcStats $AllList.ToArray()
-            if ($st) { $S.AvgJit = $st.AvgJit; $S.MinPing = $st.Min; $S.MedPing = $st.Med; $S.P95Ping = $st.P95 }
-        }
-
-        $ping    = New-Object System.Net.NetworkInformation.Ping
-        $sw      = New-Object System.Diagnostics.Stopwatch
-        $buf     = New-Object byte[] 32
-        $opts    = New-Object System.Net.NetworkInformation.PingOptions(64, $true)
-
-        do {
-        $S.RunCount++
-        $runTag = if ($S.LoopEnabled) { "[Run #$($S.RunCount)] " } else { "" }
-        $S.DlMbps      = 0.0
-        $S.UlMbps      = 0.0
-        $S.DlBloatText = 'DL Active Bloat: --'
-        $S.UlBloatText = 'UL Active Bloat: --'
-        $S.Sent        = 0
-        $S.Lost        = 0
-        if ($S.RunCount -eq 1) {
-            $S.Grade      = '--'
-            $S.GradeColor = '#64748B'
-            [void]$S.PingHistory.Clear()
-            [void]$S.JitterHistory.Clear()
-        }
-
-        $target  = $S.TargetIp
-        $gw      = $S.Gateway
-        $ispHop  = $S.IspHop
-        $allTargetRtts = New-Object System.Collections.Generic.List[double]
-        $prevMs = -1.0; $rfcVal = 0.0
-
-        # ---- PHASE 1: UNLOADED (4s) ----
-        $S.Phase  = "${runTag}1/3 UNLOADED BASELINE"
-        $S.Footer = "${runTag}Phase 1/3: Measuring unloaded ping, jitter & packet loss to $target..."
-        $uTarget = New-Object System.Collections.Generic.List[double]
-        $uGw     = New-Object System.Collections.Generic.List[double]
-        $uIsp    = New-Object System.Collections.Generic.List[double]
-
-        $endU = [datetime]::UtcNow.AddSeconds(4)
-        $tick = 0
-        while ([datetime]::UtcNow -lt $endU -and -not $S.Cancel) {
-            $S.Sent++
-            try {
-                $sw.Restart(); $rep = $ping.Send($target, 800, $buf, $opts); $sw.Stop()
-                if ($rep.Status -eq 'Success') {
-                    $ms = $sw.Elapsed.TotalMilliseconds
-                    $uTarget.Add($ms)
-                    & $recordProbe $ms ([ref]$prevMs) ([ref]$rfcVal) $allTargetRtts
-                } else { $S.Lost++ }
-            } catch { $S.Lost++ }
-
-            # Interleave router & ISP hop checks every 2nd tick
-            if (($tick % 2 -eq 0) -and $gw) {
-                try { $sw.Restart(); $r1 = $ping.Send($gw, 300, $buf, $opts); $sw.Stop(); if ($r1.Status -eq 'Success') { $uGw.Add($sw.Elapsed.TotalMilliseconds); $S.Hop1Text = ("{0:F2} ms" -f $sw.Elapsed.TotalMilliseconds) } } catch {}
-            } elseif (($tick % 2 -eq 1) -and $ispHop) {
-                try { $sw.Restart(); $r2 = $ping.Send($ispHop, 300, $buf, $opts); $sw.Stop(); if ($r2.Status -eq 'Success') { $uIsp.Add($sw.Elapsed.TotalMilliseconds); $S.Hop2Text = ("{0:F2} ms" -f $sw.Elapsed.TotalMilliseconds) } } catch {}
-            }
-            $tick++
-            Start-Sleep -Milliseconds 45
-        }
-        $uTargetStats = & $calcStats $uTarget.ToArray()
-        $uGwStats     = & $calcStats $uGw.ToArray()
-        $uIspStats    = & $calcStats $uIsp.ToArray()
-        if ($uTargetStats) { $S.Hop3Text = ("{0:F1} ms (Jit {1:F2})" -f $uTargetStats.Med, $uTargetStats.AvgJit) }
-        if ($S.Cancel) { $S.Running = $false; $S.Phase = 'STOPPED'; return }
-
-        # ---- PHASE 2: FULL DOWNLOAD LOAD (8s, 6 live streaming threads) ----
-        $S.Phase  = '2/3 DOWNLOAD SATURATION'
-        $S.Footer = 'Phase 2/3: Saturating download (6 parallel streams) while measuring live bufferbloat...'
-        $dlCounter = [hashtable]::Synchronized(@{ Bytes = [int64]0; Stop = $false })
-        $dlPool = [RunspaceFactory]::CreateRunspacePool(1, 6)
-        $dlPool.Open()
-        $dlWorker = {
-            param($C)
-            [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-            [Net.ServicePointManager]::DefaultConnectionLimit = 64
-            $b = New-Object byte[] 65536
-            while (-not $C.Stop) {
-                try {
-                    $req = [System.Net.HttpWebRequest]::Create('https://speed.cloudflare.com/__down?bytes=50000000')
-                    $req.UserAgent = 'Mozilla/5.0'; $req.Timeout = 5000; $req.ReadWriteTimeout = 5000; $req.KeepAlive = $true
-                    $resp = $req.GetResponse(); $st = $resp.GetResponseStream()
-                    while (-not $C.Stop) {
-                        $n = $st.Read($b, 0, $b.Length)
-                        if ($n -le 0) { break }
-                        $C.Bytes += $n
-                    }
-                    $st.Close(); $resp.Close()
-                } catch { Start-Sleep -Milliseconds 40 }
-            }
-        }
-        $dlHandles = @()
-        for ($i = 0; $i -lt 6; $i++) {
-            $p = [PowerShell]::Create(); $p.RunspacePool = $dlPool
-            $null = $p.AddScript($dlWorker).AddArgument($dlCounter)
-            $dlHandles += [PSCustomObject]@{ PS = $p; Async = $p.BeginInvoke() }
-        }
-
-        $dlRtts   = New-Object System.Collections.Generic.List[double]
-        $dlGwRtts = New-Object System.Collections.Generic.List[double]
-        $dlSw     = [Diagnostics.Stopwatch]::StartNew()
-        $lastB    = [int64]0; $lastT = 0.0
-        $endDl    = [datetime]::UtcNow.AddSeconds(7.5)
-        $dlTick   = 0
-        while ([datetime]::UtcNow -lt $endDl -and -not $S.Cancel) {
-            $el = $dlSw.Elapsed.TotalSeconds
-            if (($el - $lastT) -ge 0.25) {
-                $curB = $dlCounter.Bytes
-                $instMbps = (($curB - $lastB) * 8.0) / (($el - $lastT) * 1000000.0)
-                if ($el -gt 0.8) { $S.DlMbps = ($S.DlMbps * 0.45) + ($instMbps * 0.55) } else { $S.DlMbps = $instMbps }
-                $lastB = $curB; $lastT = $el
-            }
-            $S.Sent++
-            try {
-                $sw.Restart(); $rep = $ping.Send($target, 1000, $buf, $opts); $sw.Stop()
-                if ($rep.Status -eq 'Success') {
-                    $ms = $sw.Elapsed.TotalMilliseconds
-                    if ($el -ge 1.2) { $dlRtts.Add($ms) }
-                    & $recordProbe $ms ([ref]$prevMs) ([ref]$rfcVal) $allTargetRtts
-                } else { $S.Lost++ }
-            } catch { $S.Lost++ }
-            if (($dlTick % 3 -eq 0) -and $gw -and $el -ge 1.2) {
-                try { $sw.Restart(); $r1 = $ping.Send($gw, 400, $buf, $opts); $sw.Stop(); if ($r1.Status -eq 'Success') { $dlGwRtts.Add($sw.Elapsed.TotalMilliseconds) } } catch {}
-            }
-            $dlTick++
-            Start-Sleep -Milliseconds 45
-        }
-        $dlCounter.Stop = $true
-        $dlTotalSec = [Math]::Max(0.5, $dlSw.Elapsed.TotalSeconds)
-        $S.DlMbps = ($dlCounter.Bytes * 8.0) / ($dlTotalSec * 1000000.0)
-        foreach ($h in $dlHandles) { try { $null = $h.PS.EndInvoke($h.Async) } catch {}; $h.PS.Dispose() }
-        $dlPool.Close(); $dlPool.Dispose()
-
-        $dlStats   = & $calcStats $dlRtts.ToArray()
-        $dlGwStats = & $calcStats $dlGwRtts.ToArray()
-        $dlBloat   = if ($dlStats -and $uTargetStats) { [Math]::Max(0.0, $dlStats.Med - $uTargetStats.Med) } else { 0.0 }
-        $dlP95Bloat = if ($dlStats -and $uTargetStats) { [Math]::Max(0.0, $dlStats.P95 - $uTargetStats.P95) } else { 0.0 }
-        $S.DlBloatText = ("DL Active Bloat: +{0:F1} ms (P95 +{1:F1} ms)" -f $dlBloat, $dlP95Bloat)
-        if ($S.Cancel) { $S.Running = $false; $S.Phase = 'STOPPED'; return }
-
-        Start-Sleep -Milliseconds 500
-
-        # ---- PHASE 3: FULL UPLOAD LOAD (7.5s, 4 live streaming threads) ----
-        $S.Phase  = '3/3 UPLOAD SATURATION'
-        $S.Footer = 'Phase 3/3: Saturating upload (4 parallel streams) while measuring live bufferbloat...'
-        $ulCounter = [hashtable]::Synchronized(@{ Bytes = [int64]0; Stop = $false })
-        $ulPool = [RunspaceFactory]::CreateRunspacePool(1, 4)
-        $ulPool.Open()
-        $ulWorker = {
-            param($C)
-            [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-            [Net.ServicePointManager]::DefaultConnectionLimit = 64
-            $chunk = New-Object byte[] 65536
-            (New-Object Random).NextBytes($chunk)
-            $totalLen = 4 * 1024 * 1024
-            while (-not $C.Stop) {
-                try {
-                    $req = [System.Net.HttpWebRequest]::Create('https://speed.cloudflare.com/__up')
-                    $req.Method = 'POST'; $req.UserAgent = 'Mozilla/5.0'; $req.ContentType = 'application/octet-stream'
-                    $req.ContentLength = $totalLen; $req.Timeout = 5000; $req.ReadWriteTimeout = 5000; $req.KeepAlive = $true
-                    $st = $req.GetRequestStream()
-                    $written = 0
-                    while ($written -lt $totalLen -and -not $C.Stop) {
-                        $st.Write($chunk, 0, $chunk.Length)
-                        $written += $chunk.Length
-                        $C.Bytes += $chunk.Length
-                    }
-                    $st.Close()
-                    if (-not $C.Stop) { $resp = $req.GetResponse(); $resp.Close() }
-                } catch { Start-Sleep -Milliseconds 40 }
-            }
-        }
-        $ulHandles = @()
-        for ($i = 0; $i -lt 4; $i++) {
-            $p = [PowerShell]::Create(); $p.RunspacePool = $ulPool
-            $null = $p.AddScript($ulWorker).AddArgument($ulCounter)
-            $ulHandles += [PSCustomObject]@{ PS = $p; Async = $p.BeginInvoke() }
-        }
-
-        $ulRtts   = New-Object System.Collections.Generic.List[double]
-        $ulGwRtts = New-Object System.Collections.Generic.List[double]
-        $ulSw     = [Diagnostics.Stopwatch]::StartNew()
-        $lastB    = [int64]0; $lastT = 0.0
-        $endUl    = [datetime]::UtcNow.AddSeconds(7.5)
-        $ulTick   = 0
-        while ([datetime]::UtcNow -lt $endUl -and -not $S.Cancel) {
-            $el = $ulSw.Elapsed.TotalSeconds
-            if (($el - $lastT) -ge 0.25) {
-                $curB = $ulCounter.Bytes
-                $instMbps = (($curB - $lastB) * 8.0) / (($el - $lastT) * 1000000.0)
-                if ($el -gt 0.8) { $S.UlMbps = ($S.UlMbps * 0.45) + ($instMbps * 0.55) } else { $S.UlMbps = $instMbps }
-                $lastB = $curB; $lastT = $el
-            }
-            $S.Sent++
-            try {
-                $sw.Restart(); $rep = $ping.Send($target, 1000, $buf, $opts); $sw.Stop()
-                if ($rep.Status -eq 'Success') {
-                    $ms = $sw.Elapsed.TotalMilliseconds
-                    if ($el -ge 1.2) { $ulRtts.Add($ms) }
-                    & $recordProbe $ms ([ref]$prevMs) ([ref]$rfcVal) $allTargetRtts
-                } else { $S.Lost++ }
-            } catch { $S.Lost++ }
-            if (($ulTick % 3 -eq 0) -and $gw -and $el -ge 1.2) {
-                try { $sw.Restart(); $r1 = $ping.Send($gw, 400, $buf, $opts); $sw.Stop(); if ($r1.Status -eq 'Success') { $ulGwRtts.Add($sw.Elapsed.TotalMilliseconds) } } catch {}
-            }
-            $ulTick++
-            Start-Sleep -Milliseconds 45
-        }
-        $ulCounter.Stop = $true
-        $ulTotalSec = [Math]::Max(0.5, $ulSw.Elapsed.TotalSeconds)
-        $S.UlMbps = ($ulCounter.Bytes * 8.0) / ($ulTotalSec * 1000000.0)
-        foreach ($h in $ulHandles) { try { $null = $h.PS.EndInvoke($h.Async) } catch {}; $h.PS.Dispose() }
-        $ulPool.Close(); $ulPool.Dispose()
-
-        $ulStats   = & $calcStats $ulRtts.ToArray()
-        $ulGwStats = & $calcStats $ulGwRtts.ToArray()
-        $ulBloat   = if ($ulStats -and $uTargetStats) { [Math]::Max(0.0, $ulStats.Med - $uTargetStats.Med) } else { 0.0 }
-        $ulP95Bloat = if ($ulStats -and $uTargetStats) { [Math]::Max(0.0, $ulStats.P95 - $uTargetStats.P95) } else { 0.0 }
-        $S.UlBloatText = ("UL Active Bloat: +{0:F1} ms (P95 +{1:F1} ms)" -f $ulBloat, $ulP95Bloat)
-
-        # ---- FINAL GRADE & HOP-BY-HOP VERDICT ----
-        $lossPct = if ($S.Sent -gt 0) { ($S.Lost * 100.0) / $S.Sent } else { 0.0 }
-        $worst   = [Math]::Max($dlBloat, $ulBloat)
-        if ($lossPct -ge 2.0)       { $S.Grade = 'F';  $S.GradeColor = '#F43F5E' }
-        elseif ($worst -lt 5.0 -and $lossPct -eq 0) { $S.Grade = 'A+'; $S.GradeColor = '#10B981' }
-        elseif ($worst -lt 15.0)    { $S.Grade = 'A';  $S.GradeColor = '#34D399' }
-        elseif ($worst -lt 30.0)    { $S.Grade = 'B';  $S.GradeColor = '#22D3EE' }
-        elseif ($worst -lt 60.0)    { $S.Grade = 'C';  $S.GradeColor = '#F59E0B' }
-        elseif ($worst -lt 120.0)   { $S.Grade = 'D';  $S.GradeColor = '#FB923C' }
-        else                        { $S.Grade = 'F';  $S.GradeColor = '#F43F5E' }
-
-        $notes = New-Object System.Collections.Generic.List[string]
-        if ($uGwStats -and $uIspStats -and $uGwStats.Spread95 -lt 1.0 -and $uIspStats.Spread95 -ge 1.4 -and $uIspStats.Spread95 -le 3.5) {
-            $notes.Add(("PON DBA detected (LAN {0:F2} ms -> ISP Hop {1:F2} ms spread: normal ~1-2 ms optical fiber scheduling)." -f $uGwStats.Spread95, $uIspStats.Spread95))
-        }
-        if ($dlP95Bloat -gt 12 -and $dlGwStats -and $uGwStats -and ($dlGwStats.P95 - $uGwStats.P95) -lt 3) {
-            if ($S.LinkSpeed -match '2\.5 Gbps|5 Gbps|10 Gbps' -and $S.DlMbps -gt 950 -and $S.DlMbps -lt 1300) {
-                $notes.Add(("Download bloat (+{0:F0} ms P95) is inside ISP BNG! Try '1G / 2.5G Toggle' to bypass ISP BNG." -f $dlP95Bloat))
-            } else {
-                $notes.Add(("Download bloat (+{0:F0} ms P95) is inside your ISP/router - an OpenWrt CAKE SQM router fixes it permanently." -f $dlP95Bloat))
-            }
-        }
-        if ($ulGwStats -and $uGwStats -and ($ulGwStats.Med - $uGwStats.Med) -gt 8) {
-            $notes.Add(("Upload bloat (+{0:F1} ms to Router) is inside your PC TX queue - try 'Safe BBRv2 + Pacing'." -f ($ulGwStats.Med - $uGwStats.Med)))
-        }
-        if ($notes.Count -eq 0) {
-            $notes.Add(("Clean result! Grade {0}: Unloaded {1:F1} ms, DL +{2:F1} ms @ {3:F0} Mbps, UL +{4:F1} ms @ {5:F0} Mbps, Loss {6:F1}%." -f $S.Grade, $uTargetStats.Med, $dlBloat, $S.DlMbps, $ulBloat, $S.UlMbps, $lossPct))
-        }
-        $S.Verdict = ($notes -join ' ')
-        $S.Phase   = "${runTag}COMPLETE - Grade $($S.Grade)"
-        $S.Footer  = "${runTag}Finished against $($S.TargetName)."
-        if ($S.LoopEnabled -and -not $S.Cancel) {
-            $S.Footer = "${runTag}Grade $($S.Grade) - starting next continuous loop pass in 2s..."
-            for ($w = 0; $w -lt 20; $w++) { if ($S.Cancel -or -not $S.LoopEnabled) { break }; Start-Sleep -Milliseconds 100 }
-        }
-        } while ($S.LoopEnabled -and -not $S.Cancel)
-        $S.Running = $false
-        $S.Mode    = 'IDLE'
-    }
-
-    # --- Live Continuous Monitor Worker (60 Hz Ping / Jitter / Packet Loss) ---
-    $liveMonBlock = {
-        param($S)
-        $S.Running = $true
-        $S.Mode    = 'MONITOR'
-        $S.Cancel  = $false
-        $S.Phase   = 'LIVE MONITOR (60 Hz)'
-        $S.Sent    = 0; $S.Lost = 0
-        [void]$S.PingHistory.Clear(); [void]$S.JitterHistory.Clear()
-
-        $target = $S.TargetIp
         $ping   = New-Object System.Net.NetworkInformation.Ping
         $sw     = New-Object System.Diagnostics.Stopwatch
-        $frameSw = New-Object System.Diagnostics.Stopwatch
         $buf    = New-Object byte[] 32
         $opts   = New-Object System.Net.NetworkInformation.PingOptions(64, $true)
-        $window = New-Object System.Collections.Generic.List[double]
-        $prevMs = -1.0; $rfc = 0.0
+        $engine = New-Object WjlSpeedEngine
 
-        $S.Footer = "Live 60Hz monitoring $target (smooth line telemetry). Click 'Stop' anytime."
+        try {
+        do {
+            $S.RunCount++
+            $runTag = if ($S.LoopEnabled) { "[Run #$($S.RunCount)] " } else { "" }
+            $S.DlMbps      = 0.0; $S.UlMbps = 0.0
+            $S.DlBloatText = 'DL Active: Waiting...'
+            $S.UlBloatText = 'UL Active: Waiting...'
+            $S.Step1Text   = 'Running...'
+            $S.Step2Text   = 'Waiting...'
+            $S.Step3Text   = 'Waiting...'
+            $S.Sent = 0; $S.Lost = 0
+            if ($S.RunCount -eq 1) {
+                $S.Grade = '--'; $S.GradeColor = '#64748B'
+                $S.AimGame = '--'; $S.AimStream = '--'; $S.AimRtc = '--'
+                [void]$S.PingHistory.Clear(); [void]$S.JitterHistory.Clear(); [void]$S.PhaseHistory.Clear()
+            }
+
+            $target = $S.TargetIp; $gw = $S.Gateway; $ispHop = $S.IspHop
+            # Warmup 2 pings
+            1..2 | ForEach-Object { try { $null = $ping.Send($target, 400, $buf, $opts) } catch {} }
+
+            $pushSample = {
+                param([double]$Ms, [int]$PhaseNum, [ref]$Prev, [ref]$Rfc, $PhaseList)
+                $PhaseList.Add($Ms)
+                $jit = if ($Prev.Value -ge 0) { [Math]::Abs($Ms - $Prev.Value) } else { 0.0 }
+                if ($Prev.Value -ge 0) { $Rfc.Value = $Rfc.Value + ($jit - $Rfc.Value) / 16.0 }
+                $Prev.Value = $Ms
+                $S.LivePing = $Ms; $S.RfcJit = $Rfc.Value
+                [void]$S.PingHistory.Add($Ms); [void]$S.JitterHistory.Add($jit); [void]$S.PhaseHistory.Add($PhaseNum)
+                while ($S.PingHistory.Count -gt 180)   { $S.PingHistory.RemoveAt(0) }
+                while ($S.JitterHistory.Count -gt 180) { $S.JitterHistory.RemoveAt(0) }
+                while ($S.PhaseHistory.Count -gt 180)  { $S.PhaseHistory.RemoveAt(0) }
+                if ($PhaseList.Count -ge 2) {
+                    $st = & $calcStats $PhaseList.ToArray()
+                    if ($st) { $S.AvgJit = $st.AvgJit }
+                }
+            }
+
+            # =========================================================
+            # PHASE 1: UNLOADED BASELINE (4.5s)
+            # =========================================================
+            $S.ActiveStep = 1
+            $S.Phase  = "${runTag}1/3 UNLOADED TEST"
+            $S.Footer = "${runTag}Step 1/3: Measuring clean unloaded ping, jitter & packet loss to $target..."
+            $uList = New-Object System.Collections.Generic.List[double]
+            $uGw   = New-Object System.Collections.Generic.List[double]
+            $uIsp  = New-Object System.Collections.Generic.List[double]
+            $prevMs = -1.0; $rfcVal = 0.0
+            $endU = [datetime]::UtcNow.AddSeconds(4.5)
+            $tk = 0
+            while ([datetime]::UtcNow -lt $endU -and -not $S.Cancel) {
+                $S.Sent++
+                try {
+                    $sw.Restart(); $rep = $ping.Send($target, 700, $buf, $opts); $sw.Stop()
+                    if ($rep.Status -eq 'Success') { & $pushSample $sw.Elapsed.TotalMilliseconds 1 ([ref]$prevMs) ([ref]$rfcVal) $uList }
+                    else { $S.Lost++ }
+                } catch { $S.Lost++ }
+
+                if (($tk % 3 -eq 0) -and $gw) {
+                    try { $sw.Restart(); $r1 = $ping.Send($gw, 250, $buf, $opts); $sw.Stop(); if ($r1.Status -eq 'Success') { $uGw.Add($sw.Elapsed.TotalMilliseconds); $S.Hop1Text = ("{0:F2} ms" -f $sw.Elapsed.TotalMilliseconds) } } catch {}
+                } elseif (($tk % 3 -eq 1) -and $ispHop) {
+                    try { $sw.Restart(); $r2 = $ping.Send($ispHop, 250, $buf, $opts); $sw.Stop(); if ($r2.Status -eq 'Success') { $uIsp.Add($sw.Elapsed.TotalMilliseconds); $S.Hop2Text = ("{0:F2} ms" -f $sw.Elapsed.TotalMilliseconds) } } catch {}
+                }
+                $tk++
+                Start-Sleep -Milliseconds 35
+            }
+            $uStats   = & $calcStats $uList.ToArray()
+            $uGwStats = & $calcStats $uGw.ToArray()
+            $uIspStats = & $calcStats $uIsp.ToArray()
+            if ($uStats) {
+                $S.Step1Text = ("{0:F1}ms | Jit {1:F2}ms" -f $uStats.Med, $uStats.AvgJit)
+                $S.RangeText = ("Unloaded Min/Med/P95: {0:F1}/{1:F1}/{2:F1} ms" -f $uStats.Min, $uStats.Med, $uStats.P95)
+                $S.Hop3Text  = ("{0:F1} ms (Jit {1:F2})" -f $uStats.Med, $uStats.AvgJit)
+            }
+            if ($S.Cancel) { break }
+
+            # =========================================================
+            # PHASE 2: FULL DOWNLOAD LOAD (7.0s, Native C# 6 Streams)
+            # =========================================================
+            $S.ActiveStep = 2
+            $S.Phase  = "${runTag}2/3 DOWNLOAD LOAD"
+            $S.Step2Text = 'Saturating...'
+            $S.Footer = "${runTag}Step 2/3: Saturating download (6 async streams) & measuring loaded ping/jitter..."
+            $engine.StartDownload(6)
+
+            $dlList   = New-Object System.Collections.Generic.List[double]
+            $dlGwList = New-Object System.Collections.Generic.List[double]
+            $dlSw     = [Diagnostics.Stopwatch]::StartNew()
+            $lastB    = [int64]0; $lastT = 0.0
+            $endDl    = [datetime]::UtcNow.AddSeconds(7.0)
+            $tk = 0
+            while ([datetime]::UtcNow -lt $endDl -and -not $S.Cancel) {
+                $el = $dlSw.Elapsed.TotalSeconds
+                if (($el - $lastT) -ge 0.20) {
+                    $curB = $engine.TotalBytes
+                    $inst = (($curB - $lastB) * 8.0) / (($el - $lastT) * 1000000.0)
+                    $S.DlMbps = if ($el -gt 0.6) { ($S.DlMbps * 0.45) + ($inst * 0.55) } else { $inst }
+                    $lastB = $curB; $lastT = $el
+                }
+                $S.Sent++
+                try {
+                    $sw.Restart(); $rep = $ping.Send($target, 900, $buf, $opts); $sw.Stop()
+                    if ($rep.Status -eq 'Success') {
+                        $ms = $sw.Elapsed.TotalMilliseconds
+                        $tmpList = if ($el -ge 1.0) { $dlList } else { (New-Object System.Collections.Generic.List[double]) }
+                        & $pushSample $ms 2 ([ref]$prevMs) ([ref]$rfcVal) $tmpList
+                    } else { $S.Lost++ }
+                } catch { $S.Lost++ }
+                if (($tk % 3 -eq 0) -and $gw -and $el -ge 1.0) {
+                    try { $sw.Restart(); $r1 = $ping.Send($gw, 300, $buf, $opts); $sw.Stop(); if ($r1.Status -eq 'Success') { $dlGwList.Add($sw.Elapsed.TotalMilliseconds) } } catch {}
+                }
+                $tk++
+                Start-Sleep -Milliseconds 35
+            }
+            $dlSec = [Math]::Max(0.5, $dlSw.Elapsed.TotalSeconds)
+            $dlFinalBytes = $engine.TotalBytes
+            $engine.Stop()
+            $S.DlMbps = ($dlFinalBytes * 8.0) / ($dlSec * 1000000.0)
+
+            $dlStats   = & $calcStats $dlList.ToArray()
+            $dlGwStats = & $calcStats $dlGwList.ToArray()
+            $dlBloatMed = if ($dlStats -and $uStats) { [Math]::Max(0.0, $dlStats.Med - $uStats.Med) } else { 0.0 }
+            $dlBloatP95 = if ($dlStats -and $uStats) { [Math]::Max(0.0, $dlStats.P95 - $uStats.P95) } else { 0.0 }
+            $S.DlBloatText = ("DL Active: +{0:F1}ms (P95 +{1:F1}ms)" -f $dlBloatMed, $dlBloatP95)
+            $S.Step2Text   = ("{0:F0} Mbps | +{1:F1}ms" -f $S.DlMbps, $dlBloatMed)
+            if ($S.Cancel) { break }
+
+            Start-Sleep -Milliseconds 400
+
+            # =========================================================
+            # PHASE 3: FULL UPLOAD LOAD (7.0s, Native C# 4 Streams)
+            # =========================================================
+            $S.ActiveStep = 3
+            $S.Phase  = "${runTag}3/3 UPLOAD LOAD"
+            $S.Step3Text = 'Saturating...'
+            $S.Footer = "${runTag}Step 3/3: Saturating upload (4 async streams) & measuring loaded ping/jitter..."
+            $engine.StartUpload(4)
+
+            $ulList   = New-Object System.Collections.Generic.List[double]
+            $ulGwList = New-Object System.Collections.Generic.List[double]
+            $ulSw     = [Diagnostics.Stopwatch]::StartNew()
+            $lastB    = [int64]0; $lastT = 0.0
+            $endUl    = [datetime]::UtcNow.AddSeconds(7.0)
+            $tk = 0
+            while ([datetime]::UtcNow -lt $endUl -and -not $S.Cancel) {
+                $el = $ulSw.Elapsed.TotalSeconds
+                if (($el - $lastT) -ge 0.20) {
+                    $curB = $engine.TotalBytes
+                    $inst = (($curB - $lastB) * 8.0) / (($el - $lastT) * 1000000.0)
+                    $S.UlMbps = if ($el -gt 0.6) { ($S.UlMbps * 0.45) + ($inst * 0.55) } else { $inst }
+                    $lastB = $curB; $lastT = $el
+                }
+                $S.Sent++
+                try {
+                    $sw.Restart(); $rep = $ping.Send($target, 900, $buf, $opts); $sw.Stop()
+                    if ($rep.Status -eq 'Success') {
+                        $ms = $sw.Elapsed.TotalMilliseconds
+                        $tmpList = if ($el -ge 1.0) { $ulList } else { (New-Object System.Collections.Generic.List[double]) }
+                        & $pushSample $ms 3 ([ref]$prevMs) ([ref]$rfcVal) $tmpList
+                    } else { $S.Lost++ }
+                } catch { $S.Lost++ }
+                if (($tk % 3 -eq 0) -and $gw -and $el -ge 1.0) {
+                    try { $sw.Restart(); $r1 = $ping.Send($gw, 300, $buf, $opts); $sw.Stop(); if ($r1.Status -eq 'Success') { $ulGwList.Add($sw.Elapsed.TotalMilliseconds) } } catch {}
+                }
+                $tk++
+                Start-Sleep -Milliseconds 35
+            }
+            $ulSec = [Math]::Max(0.5, $ulSw.Elapsed.TotalSeconds)
+            $ulFinalBytes = $engine.TotalBytes
+            $engine.Stop()
+            $S.UlMbps = ($ulFinalBytes * 8.0) / ($ulSec * 1000000.0)
+
+            $ulStats   = & $calcStats $ulList.ToArray()
+            $ulGwStats = & $calcStats $ulGwList.ToArray()
+            $ulBloatMed = if ($ulStats -and $uStats) { [Math]::Max(0.0, $ulStats.Med - $uStats.Med) } else { 0.0 }
+            $ulBloatP95 = if ($ulStats -and $uStats) { [Math]::Max(0.0, $ulStats.P95 - $uStats.P95) } else { 0.0 }
+            $S.UlBloatText = ("UL Active: +{0:F1}ms (P95 +{1:F1}ms)" -f $ulBloatMed, $ulBloatP95)
+            $S.Step3Text   = ("{0:F0} Mbps | +{1:F1}ms" -f $S.UlMbps, $ulBloatMed)
+
+            # =========================================================
+            # CLOUDFLARE AIM RATINGS + BUFFERBLOAT GRADE + DIAGNOSIS
+            # =========================================================
+            $lossPct = if ($S.Sent -gt 0) { ($S.Lost * 100.0) / $S.Sent } else { 0.0 }
+            $uMed = if ($uStats) { $uStats.Med } else { 20.0 }
+            $uJit = if ($uStats) { $uStats.AvgJit } else { 2.0 }
+
+            # Grade & Cloudflare AIM inline (self-contained in worker runspace)
+            $dlSc = [Math]::Max($dlBloatMed, $dlBloatP95 * 0.65)
+            $ulSc = [Math]::Max($ulBloatMed, $ulBloatP95 * 0.65)
+            $worstB = [Math]::Max($dlSc, $ulSc)
+            if ($lossPct -ge 2.0)                         { $S.Grade = 'F';  $S.GradeColor = '#F43F5E' }
+            elseif ($worstB -lt 5.0 -and $lossPct -eq 0)  { $S.Grade = 'A+'; $S.GradeColor = '#10B981' }
+            elseif ($worstB -lt 15.0 -and $lossPct -lt 0.5){ $S.Grade = 'A';  $S.GradeColor = '#34D399' }
+            elseif ($worstB -lt 30.0 -and $lossPct -lt 1.0){ $S.Grade = 'B';  $S.GradeColor = '#38BDF8' }
+            elseif ($worstB -lt 60.0)                      { $S.Grade = 'C';  $S.GradeColor = '#F59E0B' }
+            elseif ($worstB -lt 120.0)                     { $S.Grade = 'D';  $S.GradeColor = '#FB923C' }
+            else                                           { $S.Grade = 'F';  $S.GradeColor = '#F43F5E' }
+
+            $loadedWorst = $uMed + [Math]::Max($dlBloatMed, $ulBloatMed)
+            if ($lossPct -eq 0 -and $uMed -le 25 -and $uJit -le 3.0 -and $loadedWorst -le 45)      { $S.AimGame = 'Great' }
+            elseif ($lossPct -le 0.5 -and $uMed -le 45 -and $uJit -le 8.0 -and $loadedWorst -le 75){ $S.AimGame = 'Good' }
+            elseif ($lossPct -le 1.5 -and $uMed -le 75 -and $uJit -le 15.0 -and $loadedWorst -le 120){ $S.AimGame = 'Average' }
+            elseif ($lossPct -le 3.0 -and $uMed -le 120)                                           { $S.AimGame = 'Poor' }
+            else                                                                                   { $S.AimGame = 'Bad' }
+
+            if ($S.DlMbps -ge 50 -and $lossPct -le 0.5 -and $dlBloatMed -le 35)     { $S.AimStream = 'Great' }
+            elseif ($S.DlMbps -ge 25 -and $lossPct -le 1.0 -and $dlBloatMed -le 75) { $S.AimStream = 'Good' }
+            elseif ($S.DlMbps -ge 10 -and $lossPct -le 2.5)                         { $S.AimStream = 'Average' }
+            elseif ($S.DlMbps -ge 5)                                                { $S.AimStream = 'Poor' }
+            else                                                                    { $S.AimStream = 'Bad' }
+
+            if ($S.DlMbps -ge 15 -and $S.UlMbps -ge 10 -and $lossPct -eq 0 -and $uJit -le 5.0 -and $worstB -le 35)       { $S.AimRtc = 'Great' }
+            elseif ($S.DlMbps -ge 8 -and $S.UlMbps -ge 5 -and $lossPct -le 0.5 -and $uJit -le 12.0 -and $worstB -le 65)   { $S.AimRtc = 'Good' }
+            elseif ($S.DlMbps -ge 4 -and $S.UlMbps -ge 2 -and $lossPct -le 1.5 -and $uJit -le 25.0)                       { $S.AimRtc = 'Average' }
+            elseif ($S.DlMbps -ge 1.5 -and $S.UlMbps -ge 1)                                                               { $S.AimRtc = 'Poor' }
+            else                                                                                                          { $S.AimRtc = 'Bad' }
+
+            $S.DetectedBng1G = $false
+            $notes = New-Object System.Collections.Generic.List[string]
+            if ($uGwStats -and $uIspStats -and $uGwStats.Spread95 -lt 1.0 -and $uIspStats.Spread95 -ge 1.4 -and $uIspStats.Spread95 -le 3.5) {
+                $notes.Add(("PON fiber DBA detected (LAN {0:F2}ms -> ISP Hop {1:F2}ms: normal ~1-2ms optical upstream scheduling)." -f $uGwStats.Spread95, $uIspStats.Spread95))
+            }
+            if ($dlBloatP95 -gt 12 -and $dlGwStats -and $uGwStats -and ($dlGwStats.P95 - $uGwStats.P95) -lt 3) {
+                if ($S.LinkSpeed -match '2\.5 Gbps|5 Gbps|10 Gbps' -and $S.DlMbps -gt 940 -and $S.DlMbps -lt 1300) {
+                    $S.DetectedBng1G = $true
+                    $notes.Add(("Over-provisioned ~1G ISP BNG bloat detected (+{0:F0}ms P95)! Click '1-Click Optimize' to auto-bypass it." -f $dlBloatP95))
+                } else {
+                    $notes.Add(("Download bloat (+{0:F0}ms P95) is inside your ISP/router (OpenWrt CAKE SQM eliminates it network-wide)." -f $dlBloatP95))
+                }
+            }
+            if ($ulGwStats -and $uGwStats -and ($ulGwStats.Med - $uGwStats.Med) -gt 8) {
+                $notes.Add(("Upload bloat (+{0:F1}ms to Router) is in your PC TX queue - click '1-Click Optimize'." -f ($ulGwStats.Med - $uGwStats.Med)))
+            }
+            if ($notes.Count -eq 0) {
+                $notes.Add(("Grade {0} | CS2 Gaming: {1} | Streaming: {2} | RTC: {3} (Unloaded {4:F1}ms, DL +{5:F1}ms @ {6:F0} Mbps, UL +{7:F1}ms @ {8:F0} Mbps)." -f `
+                    $S.Grade, $S.AimGame, $S.AimStream, $S.AimRtc, $uMed, $dlBloatMed, $S.DlMbps, $ulBloatMed, $S.UlMbps))
+            }
+            $S.Verdict    = ($notes -join ' ')
+            $S.ActiveStep = 0
+            $S.Phase      = "${runTag}COMPLETE - Grade $($S.Grade)"
+            $S.Footer     = "${runTag}Finished! CS2 Gaming: $($S.AimGame) | Streaming: $($S.AimStream) | RTC: $($S.AimRtc)"
+
+            if ($S.LoopEnabled -and -not $S.Cancel) {
+                $S.Footer = "${runTag}Grade $($S.Grade) - next continuous loop starting in 2s..."
+                for ($w = 0; $w -lt 20; $w++) { if ($S.Cancel -or -not $S.LoopEnabled) { break }; Start-Sleep -Milliseconds 100 }
+            }
+        } while ($S.LoopEnabled -and -not $S.Cancel)
+        } finally {
+            $engine.Stop(); $engine.Dispose()
+            $S.ActiveStep = 0; $S.Running = $false; $S.Mode = 'IDLE'
+        }
+    }
+
+    # --- Live 60Hz Continuous Monitor Worker ---
+    $liveMonBlock = {
+        param($S)
+        $S.Running = $true; $S.Mode = 'MONITOR'; $S.Cancel = $false; $S.ActiveStep = 1
+        $S.Phase = 'LIVE 60Hz MONITOR'; $S.Sent = 0; $S.Lost = 0
+        [void]$S.PingHistory.Clear(); [void]$S.JitterHistory.Clear(); [void]$S.PhaseHistory.Clear()
+
+        $target = $S.TargetIp
+        $ping = New-Object System.Net.NetworkInformation.Ping
+        $sw = New-Object System.Diagnostics.Stopwatch
+        $frameSw = New-Object System.Diagnostics.Stopwatch
+        $buf = New-Object byte[] 32
+        $opts = New-Object System.Net.NetworkInformation.PingOptions(64, $true)
+        $winList = New-Object System.Collections.Generic.List[double]
+        $prevMs = -1.0; $rfc = 0.0
+        $S.Footer = "Live 60Hz telemetry on $target. Click 'Stop Monitor' anytime."
+
         while (-not $S.Cancel) {
             $frameSw.Restart()
             $S.Sent++
@@ -1571,149 +1682,137 @@ function Start-WinJitterLabGui {
                 $sw.Restart(); $rep = $ping.Send($target, 500, $buf, $opts); $sw.Stop()
                 if ($rep.Status -eq 'Success') {
                     $ms = $sw.Elapsed.TotalMilliseconds
-                    $window.Add($ms)
-                    while ($window.Count -gt 180) { $window.RemoveAt(0) }
+                    $winList.Add($ms); while ($winList.Count -gt 180) { $winList.RemoveAt(0) }
                     $jit = if ($prevMs -ge 0) { [Math]::Abs($ms - $prevMs) } else { 0.0 }
                     if ($prevMs -ge 0) { $rfc = $rfc + ($jit - $rfc) / 16.0 }
-                    $prevMs = $ms
-                    $S.LivePing = $ms; $S.RfcJit = $rfc
-                    [void]$S.PingHistory.Add($ms); [void]$S.JitterHistory.Add($jit)
+                    $prevMs = $ms; $S.LivePing = $ms; $S.RfcJit = $rfc
+                    [void]$S.PingHistory.Add($ms); [void]$S.JitterHistory.Add($jit); [void]$S.PhaseHistory.Add(1)
                     while ($S.PingHistory.Count -gt 180)   { $S.PingHistory.RemoveAt(0) }
                     while ($S.JitterHistory.Count -gt 180) { $S.JitterHistory.RemoveAt(0) }
-                    if ($window.Count -ge 2) {
-                        $sr = $window.ToArray() | Sort-Object; $n = $sr.Count
-                        $diffs = for ($i=1;$i -lt $window.Count;$i++) { [Math]::Abs($window[$i] - $window[$i-1]) }
-                        $S.AvgJit  = ($diffs | Measure-Object -Average).Average
-                        $S.MinPing = $sr[0]
-                        $S.MedPing = $sr[[int]($n*0.5)]
-                        $S.P95Ping = $sr[[int]([Math]::Min($n-1,$n*0.95))]
-                        $S.Hop3Text = ("{0:F1} ms (Jit {1:F2})" -f $S.MedPing, $S.AvgJit)
+                    while ($S.PhaseHistory.Count -gt 180)  { $S.PhaseHistory.RemoveAt(0) }
+                    if ($winList.Count -ge 2) {
+                        $sr = $winList.ToArray() | Sort-Object; $n = $sr.Count
+                        $diffs = for ($i=1;$i -lt $winList.Count;$i++) { [Math]::Abs($winList[$i] - $winList[$i-1]) }
+                        $aj = ($diffs | Measure-Object -Average).Average
+                        $S.AvgJit = $aj
+                        $S.RangeText = ("Window Min/Med/P95: {0:F1}/{1:F1}/{2:F1} ms" -f $sr[0], $sr[[int]($n*0.5)], $sr[[int]([Math]::Min($n-1,$n*0.95))])
+                        $S.Hop3Text  = ("{0:F1} ms (Jit {1:F2})" -f $sr[[int]($n*0.5)], $aj)
                     }
                 } else { $S.Lost++ }
             } catch { $S.Lost++ }
-            $remainMs = [int](16 - $frameSw.Elapsed.TotalMilliseconds)
-            if ($remainMs -gt 1) { Start-Sleep -Milliseconds $remainMs }
+            $rem = [int](16 - $frameSw.Elapsed.TotalMilliseconds)
+            if ($rem -gt 1) { Start-Sleep -Milliseconds $rem }
         }
-        $S.Phase   = 'IDLE - Monitor stopped'
-        $S.Running = $false
-        $S.Mode    = 'IDLE'
+        $S.ActiveStep = 0; $S.Phase = 'IDLE - Monitor stopped'; $S.Running = $false; $S.Mode = 'IDLE'
     }
 
-    # --- Wire up UI Buttons ---
+    # --- Wire Buttons ---
     $ctl.BtnScanServers.Add_Click({
         if ($state.Running) { return }
         $state.ServersReady = $false
-        $null = & $startBgTask $scanServersBlock @($state)
-    })
+        # Proactively scan & save the machine's original defaults once on startup (read-only snapshot)
+    try {
+        $initNic = Get-ActiveEthernetAdapter
+        if ($initNic -and -not (Test-Path $script:BackupPath)) { $null = Save-BaselineOnce -NicName $initNic.Name }
+    } catch {}
 
+    $null = & $startBgTask $scanServersBlock @($state)
+    })
     $ctl.LstServers.Add_SelectionChanged({
         $idx = $ctl.LstServers.SelectedIndex
         if ($idx -ge 0 -and $idx -lt $state.ServersList.Count) {
             $sel = $state.ServersList[$idx]
-            $state.TargetIp   = $sel.IP
-            $state.TargetName = "$($sel.Name) ($($sel.IP))"
-            $state.Footer     = "Selected target: $($state.TargetName)"
+            $state.TargetIp = $sel.IP; $state.TargetName = "$($sel.Name) ($($sel.IP))"
+            $state.Footer = "Selected target: $($state.TargetName)"
         }
     })
-
     $ctl.BtnUseCustom.Add_Click({
         $ip = $ctl.TxtCustomIp.Text.Trim()
-        if ($ip) {
-            $state.TargetIp   = $ip
-            $state.TargetName = "Custom ($ip)"
-            $state.Footer     = "Target switched to custom host: $ip"
-        }
+        if ($ip) { $state.TargetIp = $ip; $state.TargetName = "Custom ($ip)"; $state.Footer = "Target set to: $ip" }
     })
-
-    $ctl.BtnFullTest.Add_Click({
-        if ($state.Running) {
-            $state.Cancel = $true
-            $state.Footer = 'Stopping active test...'
-        } else {
-            $state.ActiveWorker = & $startBgTask $fullTestBlock @($state)
-        }
-    })
-
-    $ctl.BtnLiveMon.Add_Click({
-        if ($state.Running) {
-            $state.Cancel = $true
-            $state.Footer = 'Stopping live monitor...'
-        } else {
-            $state.ActiveWorker = & $startBgTask $liveMonBlock @($state)
-        }
-    })
-
     $ctl.ChkLoopTest.Add_Checked({   $state.LoopEnabled = $true })
     $ctl.ChkLoopTest.Add_Unchecked({ $state.LoopEnabled = $false })
-
+    $ctl.BtnFullTest.Add_Click({
+        if ($state.Running) { $state.Cancel = $true; $state.Footer = 'Stopping test...' }
+        else { $state.ActiveWorker = & $startBgTask $fullTestBlock @($state) }
+    })
+    $ctl.BtnLiveMon.Add_Click({
+        if ($state.Running) { $state.Cancel = $true; $state.Footer = 'Stopping live monitor...' }
+        else { $state.ActiveWorker = & $startBgTask $liveMonBlock @($state) }
+    })
     $ctl.BtnOneClick.Add_Click({
         if ($state.Running) { return }
-        $state.Footer = 'Running 1-Click Optimize (Low-Jitter NIC + TX=512 + Safe BBRv2 + Pacing)...'
-        $res = Invoke-OneClickOptimizeAction
+        $state.Footer = 'Scanning & saving every original machine value before applying CS2 Optimal...'
+        $res = Invoke-OneClickOptimizeAction -DetectedOverProvisioned1GBng ([bool]$state.DetectedBng1G)
         $state.Footer = $res; $state.Verdict = $res
         $nic = Get-ActiveEthernetAdapter
         if ($nic) { $state.NicText = "$($nic.Name) ($($nic.LinkSpeed))"; $state.LinkSpeed = [string]$nic.LinkSpeed }
     })
-
-    $ctl.BtnToggle1G.Add_Click({
-        if ($state.Running) { return }
-        $state.Footer = 'Toggling Ethernet link speed (~3s reconnect)...'
-        $res = Invoke-ToggleLinkSpeedAction
-        $state.Footer = $res; $state.Verdict = $res
-        $nic = Get-ActiveEthernetAdapter
-        if ($nic) { $state.NicText = "$($nic.Name) ($($nic.LinkSpeed))"; $state.LinkSpeed = [string]$nic.LinkSpeed }
-    })
-
     $ctl.BtnRevert.Add_Click({
         if ($state.Running) { return }
-        $state.Footer = 'Restoring baseline backup...'
-        $res = Invoke-FactoryRevertAction
+        $state.Footer = 'Restoring every saved original machine value...'
+        $res = Invoke-RestoreSavedDefaultsAction
         $state.Footer = $res; $state.Verdict = $res
         $nic = Get-ActiveEthernetAdapter
         if ($nic) { $state.NicText = "$($nic.Name) ($($nic.LinkSpeed))"; $state.LinkSpeed = [string]$nic.LinkSpeed }
     })
 
-    # --- Pre-allocate Smooth 60Hz Cloudflare-Style Chart Visuals (Zero GC Churn) ---
+    # --- Pre-allocate Smooth 60Hz Cloudflare-Style Chart Visuals ---
     $canvas = $ctl.ChartCanvas
+    $phaseRect1 = New-Object Windows.Shapes.Rectangle; $phaseRect1.Fill = $brushConv.ConvertFrom('#1210B981'); $phaseRect1.Visibility = 'Collapsed'
+    $phaseRect2 = New-Object Windows.Shapes.Rectangle; $phaseRect2.Fill = $brushConv.ConvertFrom('#1438BDF8'); $phaseRect2.Visibility = 'Collapsed'
+    $phaseRect3 = New-Object Windows.Shapes.Rectangle; $phaseRect3.Fill = $brushConv.ConvertFrom('#14A78BFA'); $phaseRect3.Visibility = 'Collapsed'
+    foreach ($pr in @($phaseRect1,$phaseRect2,$phaseRect3)) { [void]$canvas.Children.Add($pr) }
+
     $gridLines = @(); $gridLabels = @()
     for ($g = 0; $g -le 4; $g++) {
         $ln = New-Object Windows.Shapes.Line
-        $ln.Stroke = $brushConv.ConvertFrom('#1C2B47'); $ln.StrokeThickness = 1
+        $ln.Stroke = $brushConv.ConvertFrom('#1B2A47'); $ln.StrokeThickness = 1
         $dash = New-Object Windows.Media.DoubleCollection
         [void]$dash.Add(3.0); [void]$dash.Add(4.0)
         $ln.StrokeDashArray = $dash
-        [void]$canvas.Children.Add($ln)
-        $gridLines += $ln
+        [void]$canvas.Children.Add($ln); $gridLines += $ln
 
         $lbl = New-Object Windows.Controls.TextBlock
         $lbl.FontSize = 9.5; $lbl.FontFamily = New-Object Windows.Media.FontFamily('Consolas')
         $lbl.Foreground = $brushConv.ConvertFrom('#64748B')
-        [void]$canvas.Children.Add($lbl)
-        $gridLabels += $lbl
+        [void]$canvas.Children.Add($lbl); $gridLabels += $lbl
     }
 
-    # Subtle vertical gradient fills under Ping & Jitter lines
-    $pingFillBrush = New-Object Windows.Media.LinearGradientBrush
-    $pingFillBrush.StartPoint = New-Object Windows.Point(0, 0); $pingFillBrush.EndPoint = New-Object Windows.Point(0, 1)
-    [void]$pingFillBrush.GradientStops.Add((New-Object Windows.Media.GradientStop ([Windows.Media.Color]::FromArgb(62, 56, 189, 248), 0.0)))
-    [void]$pingFillBrush.GradientStops.Add((New-Object Windows.Media.GradientStop ([Windows.Media.Color]::FromArgb(0,  56, 189, 248), 1.0)))
+    $pingFill = New-Object Windows.Media.LinearGradientBrush
+    $pingFill.StartPoint = New-Object Windows.Point(0,0); $pingFill.EndPoint = New-Object Windows.Point(0,1)
+    [void]$pingFill.GradientStops.Add((New-Object Windows.Media.GradientStop ([Windows.Media.Color]::FromArgb(68,56,189,248), 0.0)))
+    [void]$pingFill.GradientStops.Add((New-Object Windows.Media.GradientStop ([Windows.Media.Color]::FromArgb(0, 56,189,248), 1.0)))
 
-    $jitFillBrush = New-Object Windows.Media.LinearGradientBrush
-    $jitFillBrush.StartPoint = New-Object Windows.Point(0, 0); $jitFillBrush.EndPoint = New-Object Windows.Point(0, 1)
-    [void]$jitFillBrush.GradientStops.Add((New-Object Windows.Media.GradientStop ([Windows.Media.Color]::FromArgb(42, 251, 146, 60), 0.0)))
-    [void]$jitFillBrush.GradientStops.Add((New-Object Windows.Media.GradientStop ([Windows.Media.Color]::FromArgb(0,  251, 146, 60), 1.0)))
+    $jitFill = New-Object Windows.Media.LinearGradientBrush
+    $jitFill.StartPoint = New-Object Windows.Point(0,0); $jitFill.EndPoint = New-Object Windows.Point(0,1)
+    [void]$jitFill.GradientStops.Add((New-Object Windows.Media.GradientStop ([Windows.Media.Color]::FromArgb(46,251,146,60), 0.0)))
+    [void]$jitFill.GradientStops.Add((New-Object Windows.Media.GradientStop ([Windows.Media.Color]::FromArgb(0, 251,146,60), 1.0)))
 
-    $pingArea = New-Object Windows.Shapes.Polygon;  $pingArea.Fill = $pingFillBrush
-    $jitArea  = New-Object Windows.Shapes.Polygon;  $jitArea.Fill  = $jitFillBrush
-    $jitLine  = New-Object Windows.Shapes.Polyline; $jitLine.Stroke  = $brushConv.ConvertFrom('#FB923C'); $jitLine.StrokeThickness  = 1.9; $jitLine.StrokeLineJoin  = 'Round'
-    $pingLine = New-Object Windows.Shapes.Polyline; $pingLine.Stroke = $brushConv.ConvertFrom('#38BDF8'); $pingLine.StrokeThickness = 2.4; $pingLine.StrokeLineJoin = 'Round'
+    $pingArea = New-Object Windows.Shapes.Polygon;  $pingArea.Fill = $pingFill
+    $jitArea  = New-Object Windows.Shapes.Polygon;  $jitArea.Fill  = $jitFill
+    $jitLine  = New-Object Windows.Shapes.Polyline; $jitLine.Stroke  = $brushConv.ConvertFrom('#FB923C'); $jitLine.StrokeThickness  = 2.0; $jitLine.StrokeLineJoin  = 'Round'
+    $pingLine = New-Object Windows.Shapes.Polyline; $pingLine.Stroke = $brushConv.ConvertFrom('#38BDF8'); $pingLine.StrokeThickness = 2.5; $pingLine.StrokeLineJoin = 'Round'
+    $pingDot  = New-Object Windows.Shapes.Ellipse;  $pingDot.Width = 8; $pingDot.Height = 8; $pingDot.Fill = $brushConv.ConvertFrom('#38BDF8'); $pingDot.Visibility = 'Collapsed'
+    $jitDot   = New-Object Windows.Shapes.Ellipse;  $jitDot.Width  = 6; $jitDot.Height  = 6; $jitDot.Fill  = $brushConv.ConvertFrom('#FB923C'); $jitDot.Visibility  = 'Collapsed'
+    foreach ($el in @($pingArea,$jitArea,$jitLine,$pingLine,$jitDot,$pingDot)) { [void]$canvas.Children.Add($el) }
 
-    $pingDot = New-Object Windows.Shapes.Ellipse; $pingDot.Width = 7; $pingDot.Height = 7; $pingDot.Fill = $brushConv.ConvertFrom('#38BDF8'); $pingDot.Visibility = 'Collapsed'
-    $jitDot  = New-Object Windows.Shapes.Ellipse; $jitDot.Width  = 6; $jitDot.Height  = 6; $jitDot.Fill  = $brushConv.ConvertFrom('#FB923C'); $jitDot.Visibility  = 'Collapsed'
+    $applyAimStyle = {
+        param($Box, $Txt, [string]$Val)
+        $Txt.Text = $Val
+        if ($Val -eq '--') {
+            $Txt.Foreground = $brushConv.ConvertFrom('#64748B')
+            $Box.Background = $brushConv.ConvertFrom('#0D1528')
+            $Box.BorderBrush = $brushConv.ConvertFrom('#243454')
+        } else {
+            $st = Get-AimTierStyle $Val
+            $Txt.Foreground  = $brushConv.ConvertFrom($st.Fg)
+            $Box.Background  = $brushConv.ConvertFrom($st.Bg)
+            $Box.BorderBrush = $brushConv.ConvertFrom($st.Bd)
+        }
+    }
 
-    foreach ($el in @($pingArea, $jitArea, $jitLine, $pingLine, $jitDot, $pingDot)) { [void]$canvas.Children.Add($el) }
-
-    # --- 60Hz (16ms) WPF DispatcherTimer: Smooth Live Redraw Engine ---
+    # --- 60Hz (16ms) Smooth UI Redraw Timer ---
     $timer = New-Object System.Windows.Threading.DispatcherTimer
     $timer.Interval = [TimeSpan]::FromMilliseconds(16)
     $serversPopulated = $false
@@ -1724,14 +1823,10 @@ function Start-WinJitterLabGui {
         $ctl.TxtIsp.Text      = $state.Isp
         $ctl.TxtEdge.Text     = $state.Edge
         $ctl.TxtNic.Text      = $state.NicText
-
         if ($state.Gateway) { $ctl.LblHop1.Text = "ROUTER ($($state.Gateway))" }
         if ($state.IspHop)  { $ctl.LblHop2.Text = "ISP HOP ($($state.IspHop))" }
-        $ctl.TxtHop1.Text = $state.Hop1Text
-        $ctl.TxtHop2.Text = $state.Hop2Text
-        $ctl.TxtHop3.Text = $state.Hop3Text
+        $ctl.TxtHop1.Text = $state.Hop1Text; $ctl.TxtHop2.Text = $state.Hop2Text; $ctl.TxtHop3.Text = $state.Hop3Text
 
-        # Populate ranked servers list once scan completes
         if ($state.ServersReady -and -not $serversPopulated) {
             $ctl.LstServers.Items.Clear()
             $rank = 1
@@ -1742,74 +1837,68 @@ function Start-WinJitterLabGui {
             }
             if ($ctl.LstServers.Items.Count -gt 0) { $ctl.LstServers.SelectedIndex = 0 }
             $serversPopulated = $true
-        } elseif (-not $state.ServersReady) {
-            $serversPopulated = $false
-        }
+        } elseif (-not $state.ServersReady) { $serversPopulated = $false }
 
-        # Smooth 60Hz interpolated speed readouts
-        $dispDl = $dispDl + ($state.DlMbps - $dispDl) * 0.22
-        $dispUl = $dispUl + ($state.UlMbps - $dispUl) * 0.22
+        # Smooth 60Hz speed interpolation
+        $dispDl = $dispDl + ($state.DlMbps - $dispDl) * 0.25
+        $dispUl = $dispUl + ($state.UlMbps - $dispUl) * 0.25
         if ([Math]::Abs($dispDl) -lt 0.05) { $dispDl = 0.0 }
         if ([Math]::Abs($dispUl) -lt 0.05) { $dispUl = 0.0 }
-        $ctl.TxtDlMbps.Text  = ("{0:F1}" -f $dispDl)
-        $ctl.BarDl.Value     = [Math]::Min(1200, [Math]::Max(0, $dispDl))
+        $ctl.TxtDlMbps.Text  = ("{0:F1}" -f $dispDl); $ctl.BarDl.Value = [Math]::Min(1200,[Math]::Max(0,$dispDl))
         $ctl.TxtDlBloat.Text = $state.DlBloatText
-        $ctl.TxtUlMbps.Text  = ("{0:F1}" -f $dispUl)
-        $ctl.BarUl.Value     = [Math]::Min(1200, [Math]::Max(0, $dispUl))
+        $ctl.TxtUlMbps.Text  = ("{0:F1}" -f $dispUl); $ctl.BarUl.Value = [Math]::Min(1200,[Math]::Max(0,$dispUl))
         $ctl.TxtUlBloat.Text = $state.UlBloatText
 
-        # Ping & Jitter card
-        if ($null -ne $state.LivePing) {
-            $ctl.TxtLivePing.Text = ("{0:F1}" -f $state.LivePing)
-        }
-        if ($null -ne $state.AvgJit) {
-            $ctl.TxtLiveJitter.Text = ("Jitter: {0:F2} ms  |  RFC: {1:F2} ms" -f $state.AvgJit, $state.RfcJit)
-            $ctl.TxtPingRange.Text  = ("Min/Med/P95: {0:F1} / {1:F1} / {2:F1} ms" -f $state.MinPing, $state.MedPing, $state.P95Ping)
-        }
+        if ($null -ne $state.LivePing) { $ctl.TxtLivePing.Text = ("{0:F1}" -f $state.LivePing) }
+        if ($null -ne $state.AvgJit)   { $ctl.TxtLiveJitter.Text = ("Jitter: {0:F2} ms  |  RFC: {1:F2} ms" -f $state.AvgJit, $state.RfcJit) }
+        $ctl.TxtPingRange.Text = $state.RangeText
 
-        # Loss & Phase card
         $lossPct = if ($state.Sent -gt 0) { ($state.Lost * 100.0) / $state.Sent } else { 0.0 }
-        $ctl.TxtLossPct.Text    = ("{0:F1}%" -f $lossPct)
+        $ctl.TxtLossPct.Text       = ("{0:F1}%" -f $lossPct)
         $ctl.TxtLossPct.Foreground = $brushConv.ConvertFrom($(if ($lossPct -gt 0) { '#F43F5E' } else { '#10B981' }))
-        $ctl.TxtLossCounts.Text = "  ($($state.Lost) / $($state.Sent))"
-        $ctl.TxtPhase.Text      = $state.Phase
-        $ctl.TxtTargetLabel.Text = "Target: $($state.TargetName)"
+        $ctl.TxtLossCounts.Text    = "  ($($state.Lost) / $($state.Sent))"
+        $ctl.TxtPhase.Text         = $state.Phase
+        $ctl.TxtTargetLabel.Text   = "Target: $($state.TargetName)"
 
-        # Grade Badge
+        # Stepper Highlights
+        $ctl.TxtStep1.Text = $state.Step1Text; $ctl.TxtStep2.Text = $state.Step2Text; $ctl.TxtStep3.Text = $state.Step3Text
+        $ctl.Step1Box.BorderBrush = $brushConv.ConvertFrom($(if ($state.ActiveStep -eq 1) { '#10B981' } else { '#1E2D4A' }))
+        $ctl.Step2Box.BorderBrush = $brushConv.ConvertFrom($(if ($state.ActiveStep -eq 2) { '#38BDF8' } else { '#1E2D4A' }))
+        $ctl.Step3Box.BorderBrush = $brushConv.ConvertFrom($(if ($state.ActiveStep -eq 3) { '#A78BFA' } else { '#1E2D4A' }))
+
+        # Cloudflare AIM & Bufferbloat Grade
+        & $applyAimStyle $ctl.AimGameBox   $ctl.TxtAimGame   $state.AimGame
+        & $applyAimStyle $ctl.AimStreamBox $ctl.TxtAimStream $state.AimStream
+        & $applyAimStyle $ctl.AimRtcBox    $ctl.TxtAimRtc    $state.AimRtc
         $ctl.TxtGrade.Text        = $state.Grade
         $ctl.TxtGrade.Foreground  = $brushConv.ConvertFrom($state.GradeColor)
         $ctl.GradeBox.BorderBrush = $brushConv.ConvertFrom($state.GradeColor)
 
-        # Verdict & Footer
         $ctl.TxtVerdict.Text   = $state.Verdict
         $ctl.TxtFooterLog.Text = $state.Footer
 
-        # Button labels
         if ($state.Running) {
             $ctl.BtnFullTest.Content   = if ($state.Mode -eq 'FULL') { 'Stop Test' } else { 'Start Full Test' }
             $ctl.BtnLiveMon.Content    = if ($state.Mode -eq 'MONITOR') { 'Stop Monitor' } else { 'Live 60Hz Monitor' }
-            $ctl.BtnOneClick.IsEnabled = $false
-            $ctl.BtnToggle1G.IsEnabled = $false
-            $ctl.BtnRevert.IsEnabled   = $false
+            $ctl.BtnOneClick.IsEnabled = $false; $ctl.BtnRevert.IsEnabled = $false
         } else {
             $ctl.BtnFullTest.Content   = 'Start Full Test'
             $ctl.BtnLiveMon.Content    = 'Live 60Hz Monitor'
-            $ctl.BtnOneClick.IsEnabled = $true
-            $ctl.BtnToggle1G.IsEnabled = $true
-            $ctl.BtnRevert.IsEnabled   = $true
+            $ctl.BtnOneClick.IsEnabled = $true; $ctl.BtnRevert.IsEnabled = $true
         }
 
-        # --- Redraw 60Hz Smooth Line + Gradient Area Telemetry ---
+        # --- Redraw 60Hz Smooth Dual-Line Telemetry + Phase Shading ---
         $w = $canvas.ActualWidth; $h = $canvas.ActualHeight
         if ($w -gt 40 -and $h -gt 40) {
-            $pings = @($state.PingHistory.ToArray())
-            $jits  = @($state.JitterHistory.ToArray())
+            $pings  = @($state.PingHistory.ToArray())
+            $jits   = @($state.JitterHistory.ToArray())
+            $phases = @($state.PhaseHistory.ToArray())
 
             $peak = 16.0
             foreach ($v in $pings) { if ($v -gt $peak) { $peak = $v } }
             foreach ($v in $jits)  { if ($v -gt $peak) { $peak = $v } }
             $targetYMax = [Math]::Ceiling(($peak * 1.15) / 5.0) * 5.0
-            $smoothYMax = $smoothYMax + ($targetYMax - $smoothYMax) * 0.15
+            $smoothYMax = $smoothYMax + ($targetYMax - $smoothYMax) * 0.16
             $yMax = [Math]::Max(10.0, $smoothYMax)
             $ctl.TxtChartScale.Text = "Scale: 0-$([int][Math]::Round($yMax)) ms"
 
@@ -1820,8 +1909,7 @@ function Start-WinJitterLabGui {
 
             for ($g = 0; $g -le 4; $g++) {
                 $y = $baseY - ($g / 4.0) * $plotH
-                $gridLines[$g].X1 = $padL; $gridLines[$g].X2 = $w - $padR
-                $gridLines[$g].Y1 = $y;    $gridLines[$g].Y2 = $y
+                $gridLines[$g].X1 = $padL; $gridLines[$g].X2 = $w - $padR; $gridLines[$g].Y1 = $y; $gridLines[$g].Y2 = $y
                 $gridLabels[$g].Text = ("{0,3}ms" -f [int][Math]::Round($yMax * $g / 4.0))
                 [Windows.Controls.Canvas]::SetLeft($gridLabels[$g], 4)
                 [Windows.Controls.Canvas]::SetTop($gridLabels[$g], $y - 7)
@@ -1829,11 +1917,28 @@ function Start-WinJitterLabGui {
 
             if ($pings.Count -ge 2) {
                 $stepX = $plotW / 179.0
+                # Phase shading bands (1=Unloaded, 2=Download, 3=Upload)
+                $rectMap = @{ 1 = $phaseRect1; 2 = $phaseRect2; 3 = $phaseRect3 }
+                foreach ($pId in @(1,2,3)) {
+                    $firstIdx = -1; $lastIdx = -1
+                    for ($i = 0; $i -lt $phases.Count; $i++) {
+                        if ([int]$phases[$i] -eq $pId) {
+                            if ($firstIdx -lt 0) { $firstIdx = $i }
+                            $lastIdx = $i
+                        }
+                    }
+                    $rObj = $rectMap[$pId]
+                    if ($firstIdx -ge 0 -and $lastIdx -gt $firstIdx) {
+                        $x1 = $padL + ($firstIdx * $stepX); $x2 = $padL + ($lastIdx * $stepX)
+                        $rObj.Visibility = 'Visible'; $rObj.Width = [Math]::Max(1, $x2 - $x1); $rObj.Height = $plotH
+                        [Windows.Controls.Canvas]::SetLeft($rObj, $x1); [Windows.Controls.Canvas]::SetTop($rObj, $padT)
+                    } else { $rObj.Visibility = 'Collapsed' }
+                }
+
                 $pLinePts = New-Object Windows.Media.PointCollection
                 $pAreaPts = New-Object Windows.Media.PointCollection
                 $jLinePts = New-Object Windows.Media.PointCollection
                 $jAreaPts = New-Object Windows.Media.PointCollection
-
                 $pAreaPts.Add((New-Object Windows.Point($padL, $baseY)))
                 $jAreaPts.Add((New-Object Windows.Point($padL, $baseY)))
                 $lastX = $padL; $lastPy = $baseY; $lastJy = $baseY
@@ -1842,13 +1947,10 @@ function Start-WinJitterLabGui {
                     $x  = $padL + ($i * $stepX)
                     $pv = [Math]::Min($yMax, [Math]::Max(0.0, [double]$pings[$i]))
                     $py = $baseY - (($pv / $yMax) * $plotH)
-                    $ptP = New-Object Windows.Point($x, $py)
-                    $pLinePts.Add($ptP); $pAreaPts.Add($ptP)
-
+                    $ptP = New-Object Windows.Point($x, $py); $pLinePts.Add($ptP); $pAreaPts.Add($ptP)
                     $jv = if ($i -lt $jits.Count) { [Math]::Min($yMax, [Math]::Max(0.0, [double]$jits[$i])) } else { 0.0 }
                     $jy = $baseY - (($jv / $yMax) * $plotH)
-                    $ptJ = New-Object Windows.Point($x, $jy)
-                    $jLinePts.Add($ptJ); $jAreaPts.Add($ptJ)
+                    $ptJ = New-Object Windows.Point($x, $jy); $jLinePts.Add($ptJ); $jAreaPts.Add($ptJ)
                     $lastX = $x; $lastPy = $py; $lastJy = $jy
                 }
                 $pAreaPts.Add((New-Object Windows.Point($lastX, $baseY)))
@@ -1856,32 +1958,32 @@ function Start-WinJitterLabGui {
 
                 $pingLine.Points = $pLinePts; $pingArea.Points = $pAreaPts
                 $jitLine.Points  = $jLinePts; $jitArea.Points  = $jAreaPts
-
                 $pingDot.Visibility = 'Visible'; $jitDot.Visibility = 'Visible'
-                [Windows.Controls.Canvas]::SetLeft($pingDot, $lastX - 3.5); [Windows.Controls.Canvas]::SetTop($pingDot, $lastPy - 3.5)
+                [Windows.Controls.Canvas]::SetLeft($pingDot, $lastX - 4.0); [Windows.Controls.Canvas]::SetTop($pingDot, $lastPy - 4.0)
                 [Windows.Controls.Canvas]::SetLeft($jitDot,  $lastX - 3.0); [Windows.Controls.Canvas]::SetTop($jitDot,  $lastJy - 3.0)
             } else {
-                $pingLine.Points = New-Object Windows.Media.PointCollection
-                $pingArea.Points = New-Object Windows.Media.PointCollection
-                $jitLine.Points  = New-Object Windows.Media.PointCollection
-                $jitArea.Points  = New-Object Windows.Media.PointCollection
+                foreach ($rObj in @($phaseRect1,$phaseRect2,$phaseRect3)) { $rObj.Visibility = 'Collapsed' }
+                $pingLine.Points = New-Object Windows.Media.PointCollection; $pingArea.Points = New-Object Windows.Media.PointCollection
+                $jitLine.Points  = New-Object Windows.Media.PointCollection; $jitArea.Points  = New-Object Windows.Media.PointCollection
                 $pingDot.Visibility = 'Collapsed'; $jitDot.Visibility = 'Collapsed'
             }
         }
     })
 
-    $win.Add_Closing({
-        $state.Cancel = $true
-        $timer.Stop()
-    })
+    $win.Add_Closing({ $state.Cancel = $true; $timer.Stop() })
 
     if ($TestGuiLoad) {
-        Write-Host "WPF Full Init (XAML + Controls + 60Hz Chart Objects): PASS!"
+        Write-Host "WPF v2.0 Full Init (C# SpeedEngine + XAML + 3-Phase Stepper + Cloudflare AIM + 60Hz Chart): PASS!"
         $win.Close()
         return
     }
 
-    # Start background server discovery & UI refresh timer immediately
+    # Proactively scan & save the machine's original defaults once on startup (read-only snapshot)
+    try {
+        $initNic = Get-ActiveEthernetAdapter
+        if ($initNic -and -not (Test-Path $script:BackupPath)) { $null = Save-BaselineOnce -NicName $initNic.Name }
+    } catch {}
+
     $null = & $startBgTask $scanServersBlock @($state)
     $timer.Start()
     $null = $win.ShowDialog()
@@ -1889,32 +1991,32 @@ function Start-WinJitterLabGui {
 
 #endregion
 
-#region --- Headless / CLI Fallback ---
+#region --- Engine Self-Test & CLI Entrypoint ---
 
-function Show-CliAudit {
-    $nic = Get-ActiveEthernetAdapter
-    Write-Host "`n=== WinJitterLab v$($script:Version) System Audit ===" -ForegroundColor Cyan
-    if ($nic) {
-        Write-Host ("  NIC          : {0} ({1} | {2})" -f $nic.Name, $nic.InterfaceDescription, $nic.LinkSpeed)
-        $pacer = Get-NetAdapterBinding -Name $nic.Name -ComponentID 'ms_pacer' -ErrorAction SilentlyContinue
-        Write-Host ("  ms_pacer QoS : {0}" -f $(if ($pacer) { $pacer.Enabled } else { 'N/A' }))
-        Get-NetAdapterAdvancedProperty -Name $nic.Name -ErrorAction SilentlyContinue | Where-Object {
-            $_.RegistryKeyword -in '*SpeedDuplex','*TransmitBuffers','*ReceiveBuffers','*InterruptModeration','*FlowControl','*EEE','*LsoV2IPv4','*RscIPv4'
-        } | Format-Table DisplayName, DisplayValue -AutoSize | Out-String | Write-Host
-    }
-    Get-NetTCPSetting | Where-Object { $_.SettingName -in 'Internet','InternetCustom' } |
-        Format-Table SettingName, CongestionProvider, AutoTuningLevelLocal, EcnCapability -AutoSize | Out-String | Write-Host
-    netsh int tcp show global | Select-String 'Pacing|Auto-Tuning|ECN' | ForEach-Object { Write-Host "  $_" }
-}
+if ($TestEngine) {
+    Write-Host "=== Testing Native C# WjlSpeedEngine (3s DL + 3s UL + Cloudflare AIM Grading) ==="
+    $eng = New-Object WjlSpeedEngine
+    $eng.StartDownload(6); Start-Sleep -Seconds 3; $dlB = $eng.TotalBytes; $eng.Stop()
+    $dlMbps = [Math]::Round(($dlB * 8.0) / 3000000.0, 1)
+    Write-Host "  Download (6 async streams, 3s): $dlMbps Mbps ($dlB bytes)"
 
-if ($AuditOnly) { Show-CliAudit; return }
-if ($Revert)    { Write-Host (Invoke-FactoryRevertAction); return }
-if ($CLI -or $DiagnosticOnly) {
-    Show-CliAudit
-    Write-Host "`nTip: Run without -CLI to launch the full visual live dashboard!" -ForegroundColor Cyan
+    $eng.StartUpload(4); Start-Sleep -Seconds 3; $ulB = $eng.TotalBytes; $eng.Stop()
+    $ulMbps = [Math]::Round(($ulB * 8.0) / 3000000.0, 1)
+    Write-Host "  Upload   (4 async streams, 3s): $ulMbps Mbps ($ulB bytes)"
+    $eng.Dispose()
+
+    $res = Compute-CloudflareAimAndGrade -UnloadedMed 5.5 -UnloadedJit 0.6 -LossPct 0 -DlMbps $dlMbps -DlBloatMed 0.5 -DlBloatP95 3.5 -UlMbps $ulMbps -UlBloatMed 8.8 -UlBloatP95 15.7
+    Write-Host "  Grade: $($res.Grade) | CS2 Gaming: $($res.AimGaming) | Streaming: $($res.AimStream) | RTC: $($res.AimRtc)"
     return
 }
 
-# Default: Launch Visual Dark-Mode WPF Panel
+if ($AuditOnly) {
+    $nic = Get-ActiveEthernetAdapter
+    if ($nic) { Write-Host "Active NIC: $($nic.Name) ($($nic.InterfaceDescription) | $($nic.LinkSpeed))" }
+    Get-NetTCPSetting | Where-Object { $_.SettingName -in 'Internet','InternetCustom' } | Format-Table SettingName, CongestionProvider, AutoTuningLevelLocal, EcnCapability -AutoSize
+    return
+}
+if ($Revert) { Write-Host (Invoke-RestoreSavedDefaultsAction); return }
+
 Start-WinJitterLabGui
 #endregion
