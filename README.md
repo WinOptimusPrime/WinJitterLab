@@ -27,18 +27,18 @@ irm https://raw.githubusercontent.com/WinOptimusPrime/WinJitterLab/main/WinJitte
 
 ---
 
-## Honest Expectations — Enthusiast Fine-Tuning, Not Magic
+## Realistic Expectations — Enthusiast Fine-Tuning, Not Magic
 
 A clean Windows 11 PC on wired Ethernet already performs well at idle, though real-world setups with default NIC power-saving/coalescing, background Windows Update P2P uploads, or over-provisioned multi-gig ISP BNGs often suffer avoidable jitter spikes. **WinJitterLab is NOT a magic "0 ms ping" fix and will not replace an OpenWrt CAKE / FQ-CoDel SQM router for multi-device household bufferbloat.**
 
 Instead, it is designed for **enthusiasts looking for transparent telemetry and incremental, PC-dependent consistency gains**:
 - **Measure first, tweak second:** Benchmark your real unloaded ping/jitter, loaded download/upload bufferbloat, router vs. ISP hop latency, and live FACEIT / Valve CS2 server routes before changing anything.
-- **Incremental, honest gains:** Depending on your NIC, driver defaults, and ISP, expect roughly **0.2–1.0 ms** cleaner local NIC pacing (disabling coalescing/EEE), smoother background TCP upload queues (`BBRv2` + `TX/RX = 512`), and a major download bloat drop **only if** your `2.5GbE+` NIC is hitting an over-provisioned ~1 Gbps ISP BNG queue (like the KPN NL example below).
+- **Incremental, measurable gains:** Depending on your NIC, driver defaults, and ISP, expect roughly **0.2–1.0 ms** cleaner local NIC pacing (disabling coalescing/EEE), smoother background TCP upload queues (`BBRv2` + `TX/RX = 512`), and a major download bloat drop **only if** your `2.5GbE+` NIC is hitting an over-provisioned ~1 Gbps ISP BNG queue (like the KPN NL example below).
 - **Full transparency on impact:** We separate **measurable hardware/protocol tweaks** from **low/minimal, PC-dependent OS edge-case settings** — every module can be toggled in **`Customize (7/7)`** and rolled back completely with **`Restore`**.
 
-### Honest Impact Breakdown (What Moves the Needle vs. Minimal/PC-Dependent)
+### Expected Impact Breakdown (What Moves the Needle vs. Minimal/PC-Dependent)
 
-| Setting | Expected Impact | Honest Technical Explanation & Trade-Off |
+| Setting | Expected Impact | Technical Explanation & Trade-Off |
 | :--- | :--- | :--- |
 | **Smart Auto `1.0 Gbps` BNG Bypass** | **High (ISP-specific)** | Only triggers if your Full Test detects heavy download bloat (`>12 ms P95`) on a `2.5G+` NIC hitting a ~1 Gbps ISP BNG. Never touches true 2+ Gbps plans. |
 | **NIC `Interrupt Moderation`, `EEE`, `Flow Control`, `LSOv2`, `RSC` Off** | **Small / Measurable** | Removes ~0.2–1.0 ms of NIC packet coalescing and link power-state wake jitter. *Trade-off:* slightly higher CPU interrupt rate at 1 Gbps bulk loads (negligible on modern CPUs). HW Checksums stay **ON**. |
@@ -135,7 +135,7 @@ Auto-detects your active wired Ethernet adapter **regardless of adapter name or 
 
 ---
 
-## Honest Engineering Notes (BBRv2, Browser Tests & Fiber Limits)
+## Technical Engineering Notes (BBRv2, Browser Tests & Fiber Limits)
 
 - **Why Waveform / browser tests can look inconsistent with Windows 11 BBRv2:** Browser-based bufferbloat sites like Waveform run inside JavaScript / browser HTTP2 layers rather than direct native sockets — adding browser scheduling/GC jitter and occasionally triggering a Windows 11 `BBR2` browser-upload quirk (showing ~3–15 Mbps upload on Waveform even while native multi-stream tests and Speedtest.net run at full **800–900+ Mbps**). **WinJitterLab** bypasses browser overhead completely using a native compiled C# async `HttpClient` engine + QPC sub-millisecond ICMP probing against your actual closest gaming relays, which is why **Safe BBRv2 + Kernel Pacing (`always`)** stays the default in `1-Click Optimize` for the lowest overall jitter. *(If you ever want to revert to stock Windows `CUBIC`, click **`Restore`** anytime.)*
 - **Why CS2 can still show `↑1–2 ms` upload jitter on fiber (`↓0 ms` download):** Residential **GPON / XGS-PON** fiber uses shared TDMA upstream scheduling (DBA), which adds an unavoidable ~1–2 ms polling window between your fiber ONT and ISP Hop 2. WinJitterLab automatically detects and flags this PON DBA signature so you don't waste hours chasing ISP fiber physics in Windows.
