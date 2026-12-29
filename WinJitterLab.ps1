@@ -457,6 +457,7 @@ function Get-DefaultNetworkOptions {
         TcpBbr2Pacing  = $true
         UdpAfdMmcss    = $true
         CloudflareDns  = $true
+        LockLink1Gbps  = $true
     }
 }
 
@@ -603,7 +604,9 @@ function Invoke-OneClickOptimizeAction(
     $vlanProp = $existing | Where-Object { $_.RegistryKeyword -eq 'VlanID' -or $_.DisplayName -match '^VLAN ID$' } | Select-Object -First 1
     $hasVlan  = ($vlanProp -and ($vlanProp.DisplayValue -match '^[1-9]\d*$'))
 
-    if ($opt.NicBuffers -or $opt.NicOffloads -or $DetectedOverProvisioned1GBng) {
+    $isAbove1G = ($nic.LinkSpeed -match '2\.5\s*Gbps|5\s*Gbps|10\s*Gbps')
+    $want1G = ($DetectedOverProvisioned1GBng -or ($opt.LockLink1Gbps -and $isAbove1G))
+    if ($opt.NicBuffers -or $opt.NicOffloads -or $want1G) {
         Write-AppLog "Tuning Ethernet adapter '$($nic.Name)' ($($nic.InterfaceDescription))..." $LogQueue
         foreach ($prop in $existing) {
             $kw = [string]$prop.RegistryKeyword; $dn = [string]$prop.DisplayName; $curReg = ($prop.RegistryValue -join ',')
@@ -634,7 +637,7 @@ function Invoke-OneClickOptimizeAction(
                 if ($want -and $curReg -ne $want) { Set-NetAdapterAdvancedProperty -Name $nic.Name -RegistryKeyword $kw -RegistryValue $want -NoRestart -ErrorAction SilentlyContinue; $changedCount++ }
                 continue
             }
-            if ($DetectedOverProvisioned1GBng -and ($kw -eq '*SpeedDuplex' -or $dn -match 'Speed\s*&\s*Duplex')) {
+            if ($want1G -and ($kw -eq '*SpeedDuplex' -or $dn -match 'Speed\s*&\s*Duplex')) {
                 $want = Resolve-NicEnumValue -Prop $prop -DisplayPattern '1\.0\s*Gbps\s*Full|1000\s*Mbps\s*Full'
                 if ($want -and $curReg -ne $want) { Set-NetAdapterAdvancedProperty -Name $nic.Name -RegistryKeyword $kw -RegistryValue $want -NoRestart -ErrorAction SilentlyContinue; $changedCount++ }
                 continue
@@ -1337,7 +1340,7 @@ $script:WpfXaml = @"
                 </StackPanel>
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                     <Button x:Name="BtnOneClick" Content="1-Click Optimize (CS2 Optimal)" Style="{StaticResource OptimizeBtn}" Margin="0,0,8,0" ToolTip="Auto-saves your exact machine defaults first, then applies all checked CS2 low-jitter modules"/>
-                    <Button x:Name="BtnCustomize" Content="Customize (7/7)" Style="{StaticResource ActionBtn}" Margin="0,0,8,0" ToolTip="All 7 proven CS2 network modules are checked by default. Open to uncheck any module (e.g. DNS)."/>
+                    <Button x:Name="BtnCustomize" Content="Customize (8/8)" Style="{StaticResource ActionBtn}" Margin="0,0,8,0" ToolTip="All 8 proven CS2 network modules (including 1.0 Gbps Full Duplex low-jitter negotiation on 2.5GbE+ NICs) are checked by default."/>
                     <Button x:Name="BtnRevert" Content="Restore" Style="{StaticResource ActionBtn}" Foreground="#FBBF24" BorderBrush="#52401E" ToolTip="Restores every original value scanned from your PC before optimization"/>
                 </StackPanel>
             </DockPanel>
@@ -1431,7 +1434,10 @@ $script:CustomizeXaml = @"
                     <TextBlock Text="Network-only OS stack: UDP URO/USO off, TCP RSS on/RSC off, legacy tunnels/NetBIOS off, Windows Update P2P off, NetworkThrottlingIndex off, plus minimal/PC-dependent AFD &amp; TcpNoDelay keys." Style="{StaticResource OptSub}"/>
 
                     <CheckBox x:Name="OptCloudflareDns" Content="Cloudflare IPv4 &amp; IPv6 DNS (1.1.1.1 / 1.0.0.1)" Style="{StaticResource OptChk}"/>
-                    <TextBlock Text="Fast low-latency DNS on Ethernet (uncheck if you use Pi-hole, NextDNS, or custom ISP DNS)." Style="{StaticResource OptSub}" Margin="22,0,0,2"/>
+                    <TextBlock Text="Fast low-latency DNS on Ethernet (uncheck if you use Pi-hole, NextDNS, or custom ISP DNS)." Style="{StaticResource OptSub}"/>
+
+                    <CheckBox x:Name="OptLockLink1Gbps" Content="Negotiate 1.0 Gbps Full Duplex (Lower Jitter &amp; Bufferbloat on 2.5GbE+ NICs)" Style="{StaticResource OptChk}"/>
+                    <TextBlock Text="Checked by default. Caps 2.5GbE+ Ethernet ports to 1.0 Gbps Full Duplex to tame bursty router/ISP queuing and lower loaded jitter even on faster plans (auto-skipped on &lt;=1G NICs; 100% restored on Restore)." Style="{StaticResource OptSub}" Margin="22,0,0,2"/>
                 </StackPanel>
             </ScrollViewer>
         </Border>
@@ -2200,8 +2206,7 @@ function Start-WinJitterLabGui {
         if ($script:UiLang -eq 'es') {
             $dlg.Title = 'Personalizar Red en 1 Clic - WinJitterLab'
             $dlg.FindName('ModTitle').Text = & $u 'Personalizar M\u00F3dulos de Red CS2 (1 Clic)'
-            $dlg.FindName('ModSub').Text   = 'Las 7 mejoras de bajo jitter est\u00E1n marcadas por defecto. Desmarca lo que quieras omitir.'
-            $dlg.FindName('ModSub').Text   = & $u $dlg.FindName('ModSub').Text
+            $dlg.FindName('ModSub').Text   = & $u 'Las 8 mejoras de bajo jitter est\u00E1n marcadas por defecto. Desmarca lo que quieras omitir.'
             $dlg.FindName('BtnSelectAll').Content     = 'Marcar Todo'
             $dlg.FindName('BtnKeepDns').Content       = 'Todo Excepto DNS'
             $dlg.FindName('BtnSaveCustomize').Content = 'Guardar y Cerrar'
@@ -2212,6 +2217,7 @@ function Start-WinJitterLabGui {
             $dlg.FindName('OptTcpBbr2Pacing').Content = 'Windows 11 BBRv2 Seguro + Kernel Pacing (always) + Fix Loopback'
             $dlg.FindName('OptUdpAfdMmcss').Content   = 'UDP URO/USO OFF, TCP RSC OFF, Update P2P OFF y Claves de Red'
             $dlg.FindName('OptCloudflareDns').Content = 'DNS Cloudflare IPv4 e IPv6 (1.1.1.1 / 1.0.0.1)'
+            $dlg.FindName('OptLockLink1Gbps').Content = 'Negociar 1.0 Gbps Full Duplex (Menor Jitter y Bufferbloat en NICs 2.5GbE+)'
         }
         $cMap = [ordered]@{
             NicBuffers    = $dlg.FindName('OptNicBuffers')
@@ -2221,6 +2227,7 @@ function Start-WinJitterLabGui {
             TcpBbr2Pacing = $dlg.FindName('OptTcpBbr2Pacing')
             UdpAfdMmcss   = $dlg.FindName('OptUdpAfdMmcss')
             CloudflareDns = $dlg.FindName('OptCloudflareDns')
+            LockLink1Gbps = $dlg.FindName('OptLockLink1Gbps')
         }
         foreach ($k in $cMap.Keys) { $cMap[$k].IsChecked = [bool]$selectedOptions[$k] }
         $dlg.FindName('BtnSelectAll').Add_Click({ foreach ($k in $cMap.Keys) { $cMap[$k].IsChecked = $true } })
