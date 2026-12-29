@@ -314,7 +314,7 @@
       <div class="nav-links">
         <a href="#plots" class="hide-sm" data-i18n="nav_plots">Ping Plots</a>
         <a href="#features" class="hide-sm" data-i18n="nav_net">Network Tuning</a>
-        <a href="#impact" class="hide-sm" data-i18n="nav_imp">Honest Impact</a>
+        <a href="#impact" class="hide-sm" data-i18n="nav_imp">Real Impact</a>
         <a href="#faq" class="hide-sm">FAQ</a>
         <a href="https://winoptimusprime.github.io/WinCS2Lab/" target="_blank" rel="noopener" class="hide-sm" data-i18n="nav_cs2">WinCS2Lab (Full PC)</a>
         <div class="lang-switch" role="group" aria-label="Language">
@@ -652,9 +652,9 @@
       </div>
     </section>
 
-    <!-- Honest Impact Table -->
+    <!-- Real Impact Table -->
     <section id="impact">
-      <div class="sec-eyebrow" data-i18n="im_eyebrow">HONEST ENGINEERING · NO SNAKE OIL</div>
+      <div class="sec-eyebrow" data-i18n="im_eyebrow">TRANSPARENT ENGINEERING · NO SNAKE OIL</div>
       <h2 data-i18n="im_h2">What actually moves the needle (and what is PC-dependent)</h2>
       <p class="sec-desc" data-i18n="im_desc">Transparent breakdown so enthusiasts know exactly what to expect — and when a router with OpenWrt CAKE SQM is still required.</p>
 
@@ -664,7 +664,7 @@
             <tr>
               <th data-i18n="th_set">Network Setting</th>
               <th data-i18n="th_exp">Expected Impact</th>
-              <th data-i18n="th_why">Honest Explanation &amp; Trade-Off</th>
+              <th data-i18n="th_why">Technical Explanation &amp; Trade-Off</th>
             </tr>
           </thead>
           <tbody data-i18n-html="im_tbody">
@@ -701,7 +701,7 @@
     <!-- FAQ -->
     <section id="faq">
       <div class="sec-eyebrow" data-i18n="faq_eyebrow">TRANSPARENCY &amp; FAQ</div>
-      <h2 data-i18n="faq_h2">Honest answers about bufferbloat, fiber &amp; anti-cheat.</h2>
+      <h2 data-i18n="faq_h2">Clear answers about bufferbloat, fiber &amp; anti-cheat.</h2>
       <div class="faq-grid">
         <details open>
           <summary data-i18n="q1">Can WinJitterLab replace an OpenWrt CAKE / SQM router?</summary>
@@ -785,13 +785,13 @@
       f3_ul: '<li>Detecta automáticamente adaptadores Realtek, Intel I219/I225/I226, Killer, Marvell y Broadcom</li><li>Fija <code>TX/RX = 512</code>, activa Modo PCI MSI y Prioridad IRQ Alta, desactiva Interrupt Moderation, Flow Control, EEE, Green Ethernet, LSOv2, RSC, ARP/NS, WoL y <code>ms_pacer</code> manteniendo Checksums hardware ON</li><li>Activa <code>BBRv2</code> seguro + <code>pacingprofile=always</code> desactivando primero <code>loopbacklargemtu</code> IPv4/IPv6 + <strong>6 pruebas loopback y reversión automática</strong></li>',
       f4_tag: '04 · Auditoría 9 Puntos y Restauración Exacta', f4_h3: 'Copia completa antes de cambiar nada y vuelta atrás en 1 clic',
       f4_ul: '<li><strong>Auditoría de Red en Vivo (9 puntos)</strong> independiente del idioma que puntúa tu red (<code>0-100%</code>) antes y después</li><li>Escanea y guarda cada propiedad del adaptador, enlace NDIS, DNS, TCP/UDP y registro de red en <code>original_machine_defaults.json</code></li><li><strong>Restaurar</strong> devuelve cada valor de red a su estado exacto original (nunca toca energía, CPU ni GPU)</li>',
-      im_eyebrow: 'INGENIERÍA HONESTA · SIN HUMO',
+      im_eyebrow: 'INGENIERÍA TRANSPARENTE · SIN HUMO',
       im_h2: 'Qué marca realmente la diferencia (y qué depende del PC)',
       im_desc: 'Desglose transparente para saber exactamente qué esperar — y cuándo sigue siendo necesario un router con OpenWrt CAKE SQM.',
-      th_set: 'Ajuste de Red', th_exp: 'Impacto Esperado', th_why: 'Explicación Honesta y Compromiso',
+      th_set: 'Ajuste de Red', th_exp: 'Impacto Esperado', th_why: 'Explicación Técnica y Compromiso',
       im_tbody: '<tr><td><strong>Bypass Automático <code>1.0 Gbps</code> ISP-BNG</strong></td><td class="tier-hi">Alto (según ISP)</td><td>Solo actúa si la Prueba Completa detecta &gt;12 ms P95 de descarga en NIC 2.5G+ contra un ISP ~1G sobre-aprovisionado. Nunca toca planes reales de 2+ Gbps.</td></tr><tr><td><strong>NIC IntMod, EEE, Flow Control, LSOv2, RSC OFF + <code>TX/RX=512</code></strong></td><td class="tier-md">Pequeño / Medible</td><td>Elimina ~0.2–1.0 ms de jitter por agrupamiento y ahorro del adaptador. Ligero aumento de interrupciones CPU a 1 Gbps; Checksums hardware siguen ON.</td></tr><tr><td><strong>Win11 <code>BBRv2</code> Seguro + Pacing Kernel (<code>always</code>)</strong></td><td class="tier-md">Moderado (bajo carga)</td><td>CS2 usa UDP — BBRv2 doma el <em>tráfico TCP de fondo</em> (descargas Steam, navegador, nube) para que no sature la cola de CS2. 6 pruebas loopback + reversión automática.</td></tr><tr><td><strong><code>UDP URO/USO</code>, <code>ms_pacer</code> y Update P2P OFF</strong></td><td class="tier-md">Bajo / Consistencia</td><td>Evita agrupamiento UDP del SO, quita la cola software QoS innecesaria y bloquea subidas P2P de Windows Update en mitad de partida.</td></tr><tr><td><strong><code>TcpAckFrequency</code>, <code>TCPNoDelay</code>, <code>AFD=1500</code>, <code>NetworkThrottlingIndex</code></strong></td><td class="tier-lo">Mínimo / Según PC</td><td>Claves puramente de red mantenidas para entusiastas (opcionales en Personalizar). CS2 usa UDP (&lt;1024 B), por lo que estas claves solas no bajarán tu ping.</td></tr>',
       faq_eyebrow: 'TRANSPARENCIA Y PREGUNTAS FRECUENTES',
-      faq_h2: 'Respuestas honestas sobre bufferbloat, fibra y anti-cheat.',
+      faq_h2: 'Respuestas claras sobre bufferbloat, fibra y anti-cheat.',
       q1: '¿Puede WinJitterLab sustituir a un router con OpenWrt CAKE / SQM?',
       a1: 'Para un <strong>solo PC</strong>, WinJitterLab elimina la latencia por agrupamiento de NIC, bloat TCP de fondo y bufferbloat BNG de fibra ~1G sobre-aprovisionada. Sin embargo, si <strong>varios dispositivos</strong> de tu casa saturan la línea a la vez mientras juegas CS2, solo un router SQM con OpenWrt CAKE / FQ-CoDel garantiza aislamiento global <code>+0 ms / +0 ms</code>.',
       q2: '¿Por qué CS2 sigue mostrando 1–2 ms de jitter en subida con fibra?',
