@@ -772,12 +772,6 @@ function Start-WinJitterLabGui {
     $reader = New-Object System.Xml.XmlNodeReader ([xml]$script:WpfXaml)
     $win    = [Windows.Markup.XamlReader]::Load($reader)
 
-    if ($TestGuiLoad) {
-        Write-Host "WPF XAML Load & Control Binding: PASS!"
-        $win.Close()
-        return
-    }
-
     # Bind controls
     $ctl = @{}
     foreach ($name in @(
@@ -1408,7 +1402,9 @@ function Start-WinJitterLabGui {
     for ($g = 0; $g -le 4; $g++) {
         $ln = New-Object Windows.Shapes.Line
         $ln.Stroke = $brushConv.ConvertFrom('#1C2B47'); $ln.StrokeThickness = 1
-        $ln.StrokeDashArray = New-Object Windows.Media.DoubleCollection @(3, 4)
+        $dash = New-Object Windows.Media.DoubleCollection
+        [void]$dash.Add(3.0); [void]$dash.Add(4.0)
+        $ln.StrokeDashArray = $dash
         [void]$canvas.Children.Add($ln)
         $gridLines += $ln
 
@@ -1601,6 +1597,12 @@ function Start-WinJitterLabGui {
         $state.Cancel = $true
         $timer.Stop()
     })
+
+    if ($TestGuiLoad) {
+        Write-Host "WPF Full Init (XAML + Controls + 60Hz Chart Objects): PASS!"
+        $win.Close()
+        return
+    }
 
     # Start background server discovery & UI refresh timer immediately
     $null = & $startBgTask $scanServersBlock @($state)
