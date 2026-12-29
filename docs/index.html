@@ -88,6 +88,18 @@
     }
     .gh-btn:hover { background: var(--surface-hover); border-color: rgba(255,255,255,0.28); }
     .star-count { font-family: var(--mono); font-size: 0.76rem; color: var(--text-2); padding-left: 7px; border-left: 1px solid var(--border); }
+    .lang-switch {
+      display: inline-flex; align-items: center;
+      background: var(--surface-2); border: 1px solid var(--border-strong);
+      border-radius: 8px; padding: 2px; gap: 2px;
+    }
+    .lang-btn {
+      background: transparent; border: none; color: var(--text-3);
+      font-family: var(--mono); font-size: 0.73rem; font-weight: 700;
+      padding: 4px 8px; border-radius: 6px; cursor: pointer; transition: all 0.15s;
+    }
+    .lang-btn:hover { color: var(--text); }
+    .lang-btn.active { background: var(--accent); color: #FFFFFF; }
 
     /* Hero */
     .hero { padding: 72px 0 38px; text-align: center; }
@@ -300,11 +312,15 @@
         <span class="ver-pill">v4.3</span>
       </div>
       <div class="nav-links">
-        <a href="#plots" class="hide-sm">Ping Plots</a>
-        <a href="#features" class="hide-sm">Network Tuning</a>
-        <a href="#impact" class="hide-sm">Honest Impact</a>
+        <a href="#plots" class="hide-sm" data-i18n="nav_plots">Ping Plots</a>
+        <a href="#features" class="hide-sm" data-i18n="nav_net">Network Tuning</a>
+        <a href="#impact" class="hide-sm" data-i18n="nav_imp">Honest Impact</a>
         <a href="#faq" class="hide-sm">FAQ</a>
-        <a href="https://winoptimusprime.github.io/WinCS2Lab/" target="_blank" rel="noopener" class="hide-sm">WinCS2Lab (Full PC)</a>
+        <a href="https://winoptimusprime.github.io/WinCS2Lab/" target="_blank" rel="noopener" class="hide-sm" data-i18n="nav_cs2">WinCS2Lab (Full PC)</a>
+        <div class="lang-switch" role="group" aria-label="Language">
+          <button type="button" class="lang-btn active" id="langEn" onclick="setLang('en', true)">EN</button>
+          <button type="button" class="lang-btn" id="langEs" onclick="setLang('es', true)">ES</button>
+        </div>
         <a href="https://github.com/WinOptimusPrime/WinJitterLab" target="_blank" rel="noopener" class="gh-btn">
           GitHub
           <span class="star-count" id="ghStars">MIT</span>
@@ -318,10 +334,10 @@
     <header class="hero">
       <div class="eyebrow">
         <span class="eyebrow-dot"></span>
-        STRICTLY NETWORK-ONLY &bull; CS2 &amp; FACEIT &bull; ANTI-CHEAT SAFE
+        <span data-i18n="hero_eyebrow">STRICTLY NETWORK-ONLY • CS2 &amp; FACEIT • ANTI-CHEAT SAFE</span>
       </div>
-      <h1>Measure real ping &amp; bufferbloat. Fine-tune your Windows network cleanly.</h1>
-      <p class="hero-sub">
+      <h1 data-i18n="hero_h1">Measure real ping &amp; bufferbloat. Fine-tune your Windows network cleanly.</h1>
+      <p class="hero-sub" data-i18n-html="hero_sub">
         Single-file 60Hz interpolated latency telemetry dashboard, auto-zoom FACEIT &amp; Valve CS2 regional route map,
         9-point live network auditor, and strictly network-only optimizer with exact pre-change <strong>Restore</strong>.
       </p>
@@ -329,24 +345,24 @@
       <div class="cmd-shell">
         <div class="cmd-bar">
           <div class="dots"><span class="dot"></span><span class="dot"></span><span class="dot"></span></div>
-          <span>PowerShell 5.1+ &middot; Standard or Admin (Auto-Elevates on Optimize)</span>
+          <span data-i18n="cmd_bar">PowerShell 5.1+ · Standard or Admin (Auto-Elevates on Optimize)</span>
         </div>
         <div class="cmd-body">
           <span class="cmd-prompt">&gt;</span>
           <code class="cmd-text" id="irmCmd">irm https://raw.githubusercontent.com/WinOptimusPrime/WinJitterLab/main/WinJitterLab.ps1 | iex</code>
-          <button class="copy-btn" id="copyBtn" onclick="copyCmd()">Copy</button>
+          <button class="copy-btn" id="copyBtn" onclick="copyCmd()" data-i18n="copy_btn">Copy</button>
         </div>
         <div class="cmd-foot">
-          <span>Press <kbd>Win</kbd> + <kbd>X</kbd> &rarr; <strong>Terminal</strong> &rarr; Paste &amp; Enter</span>
-          <span>Zero install &middot; Zero drivers &middot; Strictly network-only</span>
+          <span data-i18n-html="cmd_foot_l">Press <kbd>Win</kbd> + <kbd>X</kbd> &rarr; <strong>Terminal</strong> &rarr; Paste &amp; Enter</span>
+          <span data-i18n="cmd_foot_r">Zero install · Zero drivers · Strictly network-only</span>
         </div>
       </div>
 
       <div class="metrics">
-        <div class="metric"><strong>60 FPS</strong><span>Interpolated Live Graph</span></div>
-        <div class="metric"><strong>22 Relays</strong><span>FACEIT &amp; Valve CS2 Map</span></div>
-        <div class="metric"><strong>9-Point</strong><span>Live Network Auditor</span></div>
-        <div class="metric"><strong>100%</strong><span>Exact JSON Restore</span></div>
+        <div class="metric"><strong>60 FPS</strong><span data-i18n="m1_l">Interpolated Live Graph</span></div>
+        <div class="metric"><strong data-i18n="m2_v">22 Relays</strong><span data-i18n="m2_l">FACEIT &amp; Valve CS2 Map</span></div>
+        <div class="metric"><strong data-i18n="m3_v">9-Point</strong><span data-i18n="m3_l">Live Network Auditor</span></div>
+        <div class="metric"><strong>100%</strong><span data-i18n="m4_l">Exact JSON Restore</span></div>
       </div>
 
       <!-- Interactive Simulated Desktop Dashboard Preview with Live 60Hz Ping Plot -->
@@ -456,44 +472,44 @@
 
     <!-- Real-World Ping & Bufferbloat Plots -->
     <section id="plots">
-      <div class="sec-eyebrow">MEASURED TELEMETRY &middot; KPN NL 1 GBPS FIBER EXAMPLE (NO SQM ROUTER)</div>
-      <h2>Real Ping, Jitter &amp; Bufferbloat Plots</h2>
-      <p class="sec-desc">Measured on Windows 11 + Realtek 2.5GbE + stock ISP router (zero SQM) before and after WinJitterLab. Every chart reflects real empirical pings — no synthetic numbers.</p>
+      <div class="sec-eyebrow" data-i18n="pl_eyebrow">MEASURED TELEMETRY · KPN NL 1 GBPS FIBER EXAMPLE (NO SQM ROUTER)</div>
+      <h2 data-i18n="pl_h2">Real Ping, Jitter &amp; Bufferbloat Plots</h2>
+      <p class="sec-desc" data-i18n="pl_desc">Measured on Windows 11 + Realtek 2.5GbE + stock ISP router (zero SQM) before and after WinJitterLab. Every chart reflects real empirical pings — no synthetic numbers.</p>
 
       <div class="plots-grid">
         <!-- Plot 1: Before vs After Latency & Jitter Bars -->
         <div class="plot-card span-7">
-          <h3>Before vs. After Latency &amp; Jitter (Lower is Better)</h3>
-          <p class="plot-sub">Stock Windows 11 + 2.5GbE Auto defaults vs. WinJitterLab optimal network profile</p>
+          <h3 data-i18n="p1_h3">Before vs. After Latency &amp; Jitter (Lower is Better)</h3>
+          <p class="plot-sub" data-i18n="p1_sub">Stock Windows 11 + 2.5GbE Auto defaults vs. WinJitterLab optimal network profile</p>
 
           <div class="bar-legend">
-            <span><i class="sw" style="background:#F43F5E;"></i>Before (Stock Defaults)</span>
-            <span><i class="sw" style="background:#10B981;"></i>After WinJitterLab</span>
+            <span><i class="sw" style="background:#F43F5E;"></i><span data-i18n="leg_before">Before (Stock Defaults)</span></span>
+            <span><i class="sw" style="background:#10B981;"></i><span data-i18n="leg_after">After WinJitterLab</span></span>
           </div>
 
           <div class="bar-group">
             <div>
-              <div class="bar-item-head"><strong>Download Bufferbloat (1 Gbps Load)</strong><span>+30.0 ms &rarr; +0.3 ms (-99%)</span></div>
+              <div class="bar-item-head"><strong data-i18n="b_dl">Download Bufferbloat (1 Gbps Load)</strong><span>+30.0 ms &rarr; +0.3 ms (-99%)</span></div>
               <div class="bar-track"><div class="bar-fill bar-before" style="width:92%;"></div></div>
               <div class="bar-track"><div class="bar-fill bar-after" style="width:1.8%;"></div></div>
             </div>
             <div>
-              <div class="bar-item-head"><strong>Unloaded Jitter (Waveform)</strong><span>3.40 ms &rarr; 0.90 ms (-73%)</span></div>
+              <div class="bar-item-head"><strong data-i18n="b_uj">Unloaded Jitter (Waveform)</strong><span>3.40 ms &rarr; 0.90 ms (-73%)</span></div>
               <div class="bar-track"><div class="bar-fill bar-before" style="width:68%;"></div></div>
               <div class="bar-track"><div class="bar-fill bar-after" style="width:18%;"></div></div>
             </div>
             <div>
-              <div class="bar-item-head"><strong>Local LAN Router Jitter (200 pings)</strong><span>1.20 ms &rarr; 0.18 ms (-85%)</span></div>
+              <div class="bar-item-head"><strong data-i18n="b_lan">Local LAN Router Jitter (200 pings)</strong><span>1.20 ms &rarr; 0.18 ms (-85%)</span></div>
               <div class="bar-track"><div class="bar-fill bar-before" style="width:48%;"></div></div>
               <div class="bar-track"><div class="bar-fill bar-after" style="width:7%;"></div></div>
             </div>
             <div>
-              <div class="bar-item-head"><strong>Upload Queue Median (4 Streams)</strong><span>32.9 ms &rarr; 8.8 ms (-73%)</span></div>
+              <div class="bar-item-head"><strong data-i18n="b_ul">Upload Queue Median (4 Streams)</strong><span>32.9 ms &rarr; 8.8 ms (-73%)</span></div>
               <div class="bar-track"><div class="bar-fill bar-before" style="width:88%;"></div></div>
               <div class="bar-track"><div class="bar-fill bar-after" style="width:24%;"></div></div>
             </div>
             <div>
-              <div class="bar-item-head"><strong>Upload Max Latency Spike</strong><span>86.1 ms &rarr; 17.8 ms (-79%)</span></div>
+              <div class="bar-item-head"><strong data-i18n="b_max">Upload Max Latency Spike</strong><span>86.1 ms &rarr; 17.8 ms (-79%)</span></div>
               <div class="bar-track"><div class="bar-fill bar-before" style="width:100%;"></div></div>
               <div class="bar-track"><div class="bar-fill bar-after" style="width:21%;"></div></div>
             </div>
@@ -502,8 +518,8 @@
 
         <!-- Plot 2: Empirical Realtek TX Ring U-Curve SVG Line Plot -->
         <div class="plot-card span-5">
-          <h3>Empirical TX Ring Buffer U-Curve</h3>
-          <p class="plot-sub">Router P95 ping under 4-stream upload load (LSOv2 Disabled)</p>
+          <h3 data-i18n="p2_h3">Empirical TX Ring Buffer U-Curve</h3>
+          <p class="plot-sub" data-i18n="p2_sub">Router P95 ping under 4-stream upload load (LSOv2 Disabled)</p>
           <div style="background:#0A0A0D;border:1px solid var(--border);border-radius:10px;padding:12px;">
             <svg viewBox="0 0 360 215" width="100%" aria-label="TX Ring Buffer U-Curve Latency Chart">
               <!-- Horizontal Grid -->
@@ -544,13 +560,13 @@
               </g>
             </svg>
           </div>
-          <p style="font-size:0.82rem;color:var(--text-2);">Below <code>512</code>, disabling <code>LSOv2</code> starves the hardware ring into Windows' slower NDIS software queue; above <code>512</code>, the NIC ring itself deepens. <code>512 / 512</code> hits the floor.</p>
+          <p style="font-size:0.82rem;color:var(--text-2);" data-i18n-html="p2_note">Below <code>512</code>, disabling <code>LSOv2</code> starves the hardware ring into Windows' slower NDIS software queue; above <code>512</code>, the NIC ring itself deepens. <code>512 / 512</code> hits the floor.</p>
         </div>
 
         <!-- Plot 3: Latency Spread Whisker Plot -->
         <div class="plot-card span-12">
-          <h3>3-Phase Latency Spread Distribution (Min / IQR / Median / P95)</h3>
-          <p class="plot-sub">Example post-optimization 3-phase run against Valve CS2 Amsterdam (scale: 0–25 ms)</p>
+          <h3 data-i18n="p3_h3">3-Phase Latency Spread Distribution (Min / IQR / Median / P95)</h3>
+          <p class="plot-sub" data-i18n="p3_sub">Example post-optimization 3-phase run against Valve CS2 Amsterdam (scale: 0–25 ms)</p>
           <div class="whisker-box">
             <div class="w-row">
               <span style="color:#34D399;font-weight:700;">UNLOADED</span>
@@ -589,15 +605,15 @@
 
     <!-- Strictly Network-Only Features -->
     <section id="features">
-      <div class="sec-eyebrow">STRICTLY NETWORK-ONLY ARCHITECTURE</div>
-      <h2>Everything your network stack needs. Zero unrelated OS bloat.</h2>
-      <p class="sec-desc">WinJitterLab never touches CPU power plans, Windows shell, services, or anti-cheat security — only verifiable Ethernet, NDIS, TCP/UDP, DNS &amp; bufferbloat settings, all toggleable in <strong>Customize (7/7)</strong>.</p>
+      <div class="sec-eyebrow" data-i18n="ft_eyebrow">STRICTLY NETWORK-ONLY ARCHITECTURE</div>
+      <h2 data-i18n="ft_h2">Everything your network stack needs. Zero unrelated OS bloat.</h2>
+      <p class="sec-desc" data-i18n-html="ft_desc">WinJitterLab never touches CPU power plans, Windows shell, services, or anti-cheat security — only verifiable Ethernet, NDIS, TCP/UDP, DNS &amp; bufferbloat settings, all toggleable in <strong>Customize (7/7)</strong>.</p>
 
       <div class="bento">
         <div class="b-card span-6">
-          <div class="b-tag"><i></i>01 &middot; 60 FPS Telemetry &amp; 5Hz Clean ICMP</div>
-          <h3>Silky 60Hz Visuals Without Triggering ICMP Rate-Limits</h3>
-          <ul>
+          <div class="b-tag"><i></i><span data-i18n="f1_tag">01 · 60 FPS Telemetry &amp; 5Hz Clean ICMP</span></div>
+          <h3 data-i18n="f1_h3">Silky 60Hz Visuals Without Triggering ICMP Rate-Limits</h3>
+          <ul data-i18n-html="f1_ul">
             <li><strong>Live 60Hz Monitor</strong> renders a 360-frame interpolated oscilloscope; <strong>Full Test</strong> renders smooth Catmull-Rom splines across Unloaded &rarr; Download &rarr; Upload</li>
             <li>Probes stay at <strong>~5 pings/sec</strong> so Google DNS, Valve SDR &amp; FACEIT servers don't drop replies</li>
             <li>Separates <strong>idle packet loss</strong> from 100%-upload-flood tail-drops so you see true line quality</li>
@@ -605,9 +621,9 @@
         </div>
 
         <div class="b-card span-6">
-          <div class="b-tag orange"><i></i>02 &middot; Auto-Zoom Regional FACEIT &amp; Valve Map</div>
-          <h3>22 Live-Verified Gaming Relays Across Europe, NA &amp; APAC</h3>
-          <ul>
+          <div class="b-tag orange"><i></i><span data-i18n="f2_tag">02 · Auto-Zoom Regional FACEIT &amp; Valve Map</span></div>
+          <h3 data-i18n="f2_h3">22 Live-Verified Gaming Relays Across Europe, NA &amp; APAC</h3>
+          <ul data-i18n-html="f2_ul">
             <li>Auto-zooms into your continent with non-overlapping city + live ping labels and a 1-click <code>World / Region</code> toggle</li>
             <li>Instant <code>All / FACEIT / Valve</code> filter pills — defaults to your closest Valve CS2 SDR relay (0.0% ICMP rate-limit loss) while keeping all FACEIT servers selectable</li>
             <li>Computes real Haversine distance (km) and theoretical glass-fiber speed-of-light RTT floor</li>
@@ -615,9 +631,9 @@
         </div>
 
         <div class="b-card span-6">
-          <div class="b-tag green"><i></i>03 &middot; Universal NIC &amp; Safe Win11 BBRv2</div>
-          <h3>Works on Any Wired Ethernet Adapter (Any Name or Vendor)</h3>
-          <ul>
+          <div class="b-tag green"><i></i><span data-i18n="f3_tag">03 · Universal NIC &amp; Safe Win11 BBRv2</span></div>
+          <h3 data-i18n="f3_h3">Works on Any Wired Ethernet Adapter (Any Name or Vendor)</h3>
+          <ul data-i18n-html="f3_ul">
             <li>Auto-detects Realtek, Intel I219/I225/I226, Killer, Marvell &amp; Broadcom NICs dynamically</li>
             <li>Sets <code>TX/RX = 512</code>, enables hardware-safe NIC PCI MSI Mode &amp; High IRQ Priority, disables Interrupt Moderation, Flow Control, EEE, Green Ethernet, LSOv2, RSC, ARP/NS, WoL &amp; <code>ms_pacer</code> while keeping HW Checksums ON</li>
             <li>Enables Safe <code>BBRv2</code> + <code>pacingprofile=always</code> with IPv4/IPv6 <code>loopbacklargemtu=disable</code> first + <strong>6 live loopback tests &amp; auto-rollback</strong></li>
@@ -625,10 +641,10 @@
         </div>
 
         <div class="b-card span-6">
-          <div class="b-tag"><i></i>04 &middot; Live 9-Point Auditor &amp; Exact Restore</div>
-          <h3>Full Pre-Change Machine Snapshot &amp; 1-Click Rollback</h3>
-          <ul>
-            <li>Locale-independent <strong>Live 9-Point Network Auditor</strong> scores your network stack (`0-100%`) before and after optimization</li>
+          <div class="b-tag"><i></i><span data-i18n="f4_tag">04 · Live 9-Point Auditor &amp; Exact Restore</span></div>
+          <h3 data-i18n="f4_h3">Full Pre-Change Machine Snapshot &amp; 1-Click Rollback</h3>
+          <ul data-i18n-html="f4_ul">
+            <li>Locale-independent <strong>Live 9-Point Network Auditor</strong> scores your network stack (<code>0-100%</code>) before and after optimization</li>
             <li>Scans &amp; preserves every original adapter property, binding, DNS, TCP/UDP &amp; network-registry value into <code>original_machine_defaults.json</code> before changing anything</li>
             <li><strong>Restore</strong> puts every single network setting right back to your machine's exact original state (never touches unrelated CPU/GPU/power-plan settings)</li>
           </ul>
@@ -638,20 +654,20 @@
 
     <!-- Honest Impact Table -->
     <section id="impact">
-      <div class="sec-eyebrow">HONEST ENGINEERING &middot; NO SNAKE OIL</div>
-      <h2>What actually moves the needle (and what is PC-dependent)</h2>
-      <p class="sec-desc">Transparent breakdown so enthusiasts know exactly what to expect — and when a router with OpenWrt CAKE SQM is still required.</p>
+      <div class="sec-eyebrow" data-i18n="im_eyebrow">HONEST ENGINEERING · NO SNAKE OIL</div>
+      <h2 data-i18n="im_h2">What actually moves the needle (and what is PC-dependent)</h2>
+      <p class="sec-desc" data-i18n="im_desc">Transparent breakdown so enthusiasts know exactly what to expect — and when a router with OpenWrt CAKE SQM is still required.</p>
 
       <div class="table-box">
         <table>
           <thead>
             <tr>
-              <th>Network Setting</th>
-              <th>Expected Impact</th>
-              <th>Honest Explanation &amp; Trade-Off</th>
+              <th data-i18n="th_set">Network Setting</th>
+              <th data-i18n="th_exp">Expected Impact</th>
+              <th data-i18n="th_why">Honest Explanation &amp; Trade-Off</th>
             </tr>
           </thead>
-          <tbody>
+          <tbody data-i18n-html="im_tbody">
             <tr>
               <td><strong>Smart Auto <code>1.0 Gbps</code> ISP-BNG Bypass</strong></td>
               <td class="tier-hi">High (ISP-specific)</td>
@@ -684,24 +700,24 @@
 
     <!-- FAQ -->
     <section id="faq">
-      <div class="sec-eyebrow">TRANSPARENCY &amp; FAQ</div>
-      <h2>Honest answers about bufferbloat, fiber &amp; anti-cheat.</h2>
+      <div class="sec-eyebrow" data-i18n="faq_eyebrow">TRANSPARENCY &amp; FAQ</div>
+      <h2 data-i18n="faq_h2">Honest answers about bufferbloat, fiber &amp; anti-cheat.</h2>
       <div class="faq-grid">
         <details open>
-          <summary>Can WinJitterLab replace an OpenWrt CAKE / SQM router?</summary>
-          <p>For a <strong>single PC</strong>, WinJitterLab eliminates PC-side NIC coalescing, background TCP bloat, and over-provisioned ~1G ISP BNG download bloat. However, if <strong>multiple devices</strong> in your household saturate upload/download at the same time while you play CS2, only an SQM router running OpenWrt CAKE / FQ-CoDel can enforce whole-home `+0 ms / +0 ms` isolation across every device.</p>
+          <summary data-i18n="q1">Can WinJitterLab replace an OpenWrt CAKE / SQM router?</summary>
+          <p data-i18n-html="a1">For a <strong>single PC</strong>, WinJitterLab eliminates PC-side NIC coalescing, background TCP bloat, and over-provisioned ~1G ISP BNG download bloat. However, if <strong>multiple devices</strong> in your household saturate upload/download at the same time while you play CS2, only an SQM router running OpenWrt CAKE / FQ-CoDel can enforce whole-home <code>+0 ms / +0 ms</code> isolation across every device.</p>
         </details>
         <details>
-          <summary>Why does CS2 still show 1–2 ms upload jitter on fiber?</summary>
-          <p>Residential GPON / XGS-PON fiber shares upstream optical wavelengths via Dynamic Bandwidth Allocation (DBA), creating an unavoidable ~1–2 ms scheduling window between your fiber ONT and ISP Hop 2. WinJitterLab detects and flags this PON DBA signature automatically so you don't chase ISP fiber physics in Windows.</p>
+          <summary data-i18n="q2">Why does CS2 still show 1–2 ms upload jitter on fiber?</summary>
+          <p data-i18n-html="a2">Residential GPON / XGS-PON fiber shares upstream optical wavelengths via Dynamic Bandwidth Allocation (DBA), creating an unavoidable ~1–2 ms scheduling window between your fiber ONT and ISP Hop 2. WinJitterLab detects and flags this PON DBA signature automatically so you don't chase ISP fiber physics in Windows.</p>
         </details>
         <details>
-          <summary>Is WinJitterLab 100% safe with FACEIT AC, VAC &amp; Vanguard?</summary>
-          <p>Yes. It is a single readable PowerShell script using only built-in Windows networking cmdlets, standard NIC driver properties, and WPF — zero kernel drivers, zero hooks, zero background services, and zero changes to VBS, HVCI, Secure Boot, TPM, or Defender.</p>
+          <summary data-i18n="q3">Is WinJitterLab 100% safe with FACEIT AC, VAC &amp; Vanguard?</summary>
+          <p data-i18n-html="a3">Yes. It is a single readable PowerShell script using only built-in Windows networking cmdlets, standard NIC driver properties, and WPF — zero kernel drivers, zero hooks, zero background services, and zero changes to VBS, HVCI, Secure Boot, TPM, or Defender.</p>
         </details>
         <details>
-          <summary>Want full Windows 11 PC debloat, Penalty Software scanner &amp; NVIDIA Auto-OC too?</summary>
-          <p>WinJitterLab stays strictly network-only. For complete Windows 11 optimization, Win11Debloat-class footprint reduction, Steam WebView tuning, Penalty Software scanning, and Smart Stock-Voltage NVIDIA Auto-OC (including 100% of WinJitterLab's network tweaks), check out our sister project: <a href="https://winoptimusprime.github.io/WinCS2Lab/" target="_blank" rel="noopener"><strong>WinCS2Lab</strong></a>.</p>
+          <summary data-i18n="q4">Want full Windows 11 PC debloat, Penalty Software scanner &amp; NVIDIA Auto-OC too?</summary>
+          <p data-i18n-html="a4">WinJitterLab stays strictly network-only. For complete Windows 11 optimization, Win11Debloat-class footprint reduction, Steam WebView tuning, Penalty Software scanning, and Smart Stock-Voltage NVIDIA Auto-OC (including 100% of WinJitterLab's network tweaks), check out our sister project: <a href="https://winoptimusprime.github.io/WinCS2Lab/" target="_blank" rel="noopener"><strong>WinCS2Lab</strong></a>.</p>
         </details>
       </div>
     </section>
@@ -709,25 +725,115 @@
 
   <footer>
     <div class="wrap foot-inner">
-      <span>MIT License &middot; Strictly Network-Only &middot; Zero Telemetry</span>
+      <span data-i18n="footer_l">MIT License · Strictly Network-Only · Zero Telemetry</span>
       <div class="foot-links">
-        <a href="https://github.com/WinOptimusPrime/WinJitterLab" target="_blank" rel="noopener">GitHub Repo</a>
-        <a href="https://raw.githubusercontent.com/WinOptimusPrime/WinJitterLab/main/WinJitterLab.ps1" target="_blank" rel="noopener">Inspect Raw Script</a>
-        <a href="https://winoptimusprime.github.io/WinCS2Lab/" target="_blank" rel="noopener">WinCS2Lab (Full PC Suite)</a>
+        <a href="https://github.com/WinOptimusPrime/WinJitterLab" target="_blank" rel="noopener" data-i18n="foot_repo">GitHub Repo</a>
+        <a href="https://raw.githubusercontent.com/WinOptimusPrime/WinJitterLab/main/WinJitterLab.ps1" target="_blank" rel="noopener" data-i18n="foot_raw">Inspect Raw Script</a>
+        <a href="https://winoptimusprime.github.io/WinCS2Lab/" target="_blank" rel="noopener" data-i18n="foot_cs2">WinCS2Lab (Full PC Suite)</a>
       </div>
     </div>
   </footer>
 
   <script>
+    let currentLang = 'en';
     function copyCmd() {
       const text = document.getElementById('irmCmd').textContent.trim();
       const btn = document.getElementById('copyBtn');
       navigator.clipboard.writeText(text).then(() => {
-        btn.textContent = 'Copied!';
+        btn.textContent = (currentLang === 'es') ? '¡Copiado!' : 'Copied!';
         btn.classList.add('copied');
-        setTimeout(() => { btn.textContent = 'Copy'; btn.classList.remove('copied'); }, 2200);
+        setTimeout(() => { btn.textContent = (currentLang === 'es') ? 'Copiar' : 'Copy'; btn.classList.remove('copied'); }, 2200);
       });
     }
+
+    // Auto-detect system/browser language (EN / ES) + manual toggle
+    const enDefaults = {};
+    document.querySelectorAll('[data-i18n]').forEach(el => { enDefaults[el.dataset.i18n] = el.textContent; });
+    document.querySelectorAll('[data-i18n-html]').forEach(el => { enDefaults[el.dataset.i18nHtml] = el.innerHTML; });
+    const enTitle = document.title;
+
+    const esDict = {
+      nav_plots: 'Gráficos de Ping', nav_net: 'Ajustes de Red', nav_imp: 'Impacto Real', nav_cs2: 'WinCS2Lab (PC Completo)',
+      hero_eyebrow: 'SOLO RED · CS2 Y FACEIT · SEGURO ANTI-CHEAT',
+      hero_h1: 'Mide ping y bufferbloat reales. Afina tu red de Windows sin bloat.',
+      hero_sub: 'Panel de telemetría interpolada a 60Hz en un solo archivo, mapa regional auto-zoom de servidores FACEIT y Valve CS2, auditoría de red de 9 puntos y optimizador estrictamente de red con <strong>Restaurar</strong> exacto.',
+      cmd_bar: 'PowerShell 5.1+ · Estándar o Admin (se eleva al optimizar)', copy_btn: 'Copiar',
+      cmd_foot_l: 'Pulsa <kbd>Win</kbd> + <kbd>X</kbd> &rarr; <strong>Terminal</strong> &rarr; Pega y pulsa Enter',
+      cmd_foot_r: 'Sin instalación · Sin drivers · Estrictamente solo red',
+      m1_l: 'Gráfico interpolado en vivo', m2_v: '22 Relés', m2_l: 'Mapa FACEIT y Valve CS2',
+      m3_v: '9 Puntos', m3_l: 'Auditoría de red en vivo', m4_l: 'Restauración exacta JSON',
+      pl_eyebrow: 'TELEMETRÍA MEDIDA · EJEMPLO FIBRA 1 GBPS (SIN ROUTER SQM)',
+      pl_h2: 'Gráficos reales de Ping, Jitter y Bufferbloat',
+      pl_desc: 'Medido en Windows 11 + Realtek 2.5GbE + router stock del ISP (sin SQM) antes y después de WinJitterLab. Cada gráfico refleja pings empíricos reales.',
+      p1_h3: 'Latencia y Jitter: Antes vs. Después (Menor es Mejor)',
+      p1_sub: 'Windows 11 + 2.5GbE stock vs. perfil de red óptimo de WinJitterLab',
+      leg_before: 'Antes (Valores de Fábrica)', leg_after: 'Después de WinJitterLab',
+      b_dl: 'Bufferbloat de Descarga (Carga 1 Gbps)', b_uj: 'Jitter en Reposo (Waveform)',
+      b_lan: 'Jitter Local al Router LAN (200 pings)', b_ul: 'Mediana Cola de Subida (4 flujos)', b_max: 'Pico Máximo de Latencia en Subida',
+      p2_h3: 'Curva Empírica en U del Buffer TX', p2_sub: 'Ping P95 al router bajo subida en 4 flujos (LSOv2 Desactivado)',
+      p2_note: 'Por debajo de <code>512</code>, desactivar <code>LSOv2</code> satura la cola software NDIS de Windows; por encima de <code>512</code>, el anillo hardware se alarga. <code>512 / 512</code> da el mínimo.',
+      p3_h3: 'Distribución de Latencia en 3 Fases (Mín / IQR / Mediana / P95)',
+      p3_sub: 'Ejemplo tras optimizar en prueba de 3 fases contra Valve CS2 Ámsterdam (escala: 0–25 ms)',
+      ft_eyebrow: 'ARQUITECTURA ESTRICTAMENTE DE RED',
+      ft_h2: 'Todo lo que necesita tu red. Cero cambios ajenos en Windows.',
+      ft_desc: 'WinJitterLab nunca toca planes de energía de CPU, interfaz de Windows, servicios ni seguridad anti-cheat — solo ajustes verificables de Ethernet, NDIS, TCP/UDP, DNS y bufferbloat, editables en <strong>Personalizar (7/7)</strong>.',
+      f1_tag: '01 · Telemetría 60 FPS e ICMP Limpio 5Hz', f1_h3: 'Visuales fluidos a 60Hz sin activar límites ICMP',
+      f1_ul: '<li><strong>Monitor 60Hz en Vivo</strong> dibuja un osciloscopio interpolado de 360 fotogramas; <strong>Prueba Completa</strong> traza curvas Catmull-Rom suaves en Reposo &rarr; Descarga &rarr; Subida</li><li>Las sondas ICMP se mantienen en <strong>~5 pings/seg</strong> para evitar descartes por rate-limit en Google DNS, Valve y FACEIT</li><li>Separa <strong>pérdida de paquetes en reposo</strong> de descartes al 100% de saturación</li>',
+      f2_tag: '02 · Mapa Regional Auto-Zoom FACEIT y Valve', f2_h3: '22 servidores verificados en Europa, Norteamérica y Asia',
+      f2_ul: '<li>Hace auto-zoom a tu continente con etiquetas sin solapamiento y botón <code>Mundo / Región</code></li><li>Filtros <code>Todos / FACEIT / Valve</code> — selecciona por defecto tu relé Valve CS2 más cercano (0.0% pérdida por rate-limit)</li><li>Calcula distancia geodésica real (km) y el mínimo físico teórico de la luz en fibra óptica</li>',
+      f3_tag: '03 · NIC Universal y Win11 BBRv2 Seguro', f3_h3: 'Funciona con cualquier tarjeta Ethernet (cualquier marca)',
+      f3_ul: '<li>Detecta automáticamente adaptadores Realtek, Intel I219/I225/I226, Killer, Marvell y Broadcom</li><li>Fija <code>TX/RX = 512</code>, activa Modo PCI MSI y Prioridad IRQ Alta, desactiva Interrupt Moderation, Flow Control, EEE, Green Ethernet, LSOv2, RSC, ARP/NS, WoL y <code>ms_pacer</code> manteniendo Checksums hardware ON</li><li>Activa <code>BBRv2</code> seguro + <code>pacingprofile=always</code> desactivando primero <code>loopbacklargemtu</code> IPv4/IPv6 + <strong>6 pruebas loopback y reversión automática</strong></li>',
+      f4_tag: '04 · Auditoría 9 Puntos y Restauración Exacta', f4_h3: 'Copia completa antes de cambiar nada y vuelta atrás en 1 clic',
+      f4_ul: '<li><strong>Auditoría de Red en Vivo (9 puntos)</strong> independiente del idioma que puntúa tu red (<code>0-100%</code>) antes y después</li><li>Escanea y guarda cada propiedad del adaptador, enlace NDIS, DNS, TCP/UDP y registro de red en <code>original_machine_defaults.json</code></li><li><strong>Restaurar</strong> devuelve cada valor de red a su estado exacto original (nunca toca energía, CPU ni GPU)</li>',
+      im_eyebrow: 'INGENIERÍA HONESTA · SIN HUMO',
+      im_h2: 'Qué marca realmente la diferencia (y qué depende del PC)',
+      im_desc: 'Desglose transparente para saber exactamente qué esperar — y cuándo sigue siendo necesario un router con OpenWrt CAKE SQM.',
+      th_set: 'Ajuste de Red', th_exp: 'Impacto Esperado', th_why: 'Explicación Honesta y Compromiso',
+      im_tbody: '<tr><td><strong>Bypass Automático <code>1.0 Gbps</code> ISP-BNG</strong></td><td class="tier-hi">Alto (según ISP)</td><td>Solo actúa si la Prueba Completa detecta &gt;12 ms P95 de descarga en NIC 2.5G+ contra un ISP ~1G sobre-aprovisionado. Nunca toca planes reales de 2+ Gbps.</td></tr><tr><td><strong>NIC IntMod, EEE, Flow Control, LSOv2, RSC OFF + <code>TX/RX=512</code></strong></td><td class="tier-md">Pequeño / Medible</td><td>Elimina ~0.2–1.0 ms de jitter por agrupamiento y ahorro del adaptador. Ligero aumento de interrupciones CPU a 1 Gbps; Checksums hardware siguen ON.</td></tr><tr><td><strong>Win11 <code>BBRv2</code> Seguro + Pacing Kernel (<code>always</code>)</strong></td><td class="tier-md">Moderado (bajo carga)</td><td>CS2 usa UDP — BBRv2 doma el <em>tráfico TCP de fondo</em> (descargas Steam, navegador, nube) para que no sature la cola de CS2. 6 pruebas loopback + reversión automática.</td></tr><tr><td><strong><code>UDP URO/USO</code>, <code>ms_pacer</code> y Update P2P OFF</strong></td><td class="tier-md">Bajo / Consistencia</td><td>Evita agrupamiento UDP del SO, quita la cola software QoS innecesaria y bloquea subidas P2P de Windows Update en mitad de partida.</td></tr><tr><td><strong><code>TcpAckFrequency</code>, <code>TCPNoDelay</code>, <code>AFD=1500</code>, <code>NetworkThrottlingIndex</code></strong></td><td class="tier-lo">Mínimo / Según PC</td><td>Claves puramente de red mantenidas para entusiastas (opcionales en Personalizar). CS2 usa UDP (&lt;1024 B), por lo que estas claves solas no bajarán tu ping.</td></tr>',
+      faq_eyebrow: 'TRANSPARENCIA Y PREGUNTAS FRECUENTES',
+      faq_h2: 'Respuestas honestas sobre bufferbloat, fibra y anti-cheat.',
+      q1: '¿Puede WinJitterLab sustituir a un router con OpenWrt CAKE / SQM?',
+      a1: 'Para un <strong>solo PC</strong>, WinJitterLab elimina la latencia por agrupamiento de NIC, bloat TCP de fondo y bufferbloat BNG de fibra ~1G sobre-aprovisionada. Sin embargo, si <strong>varios dispositivos</strong> de tu casa saturan la línea a la vez mientras juegas CS2, solo un router SQM con OpenWrt CAKE / FQ-CoDel garantiza aislamiento global <code>+0 ms / +0 ms</code>.',
+      q2: '¿Por qué CS2 sigue mostrando 1–2 ms de jitter en subida con fibra?',
+      a2: 'La fibra residencial GPON / XGS-PON comparte el canal óptico de subida mediante DBA (Dynamic Bandwidth Allocation), generando una ventana inevitable de ~1–2 ms entre tu ONT y el salto 2 del ISP. WinJitterLab detecta automáticamente esta firma PON DBA.',
+      q3: '¿Es WinJitterLab 100% seguro con FACEIT AC, VAC y Vanguard?',
+      a3: 'Sí. Es un único script PowerShell legible que usa solo comandos nativos de red de Windows, propiedades estándar del driver de red y WPF — cero drivers, cero hooks y cero cambios a VBS, HVCI, Secure Boot, TPM o Defender.',
+      q4: '¿Buscas también optimización completa de Windows 11, detector de apps que restan FPS y Auto-OC NVIDIA?',
+      a4: 'WinJitterLab es estrictamente solo red. Para la suite completa de Windows 11, reducción de bloat, ajuste de Steam WebView, escáner de Software con Penalización y Auto-OC NVIDIA inteligente (con el 100% de los ajustes de red de WinJitterLab), visita nuestro proyecto hermano: <a href="https://winoptimusprime.github.io/WinCS2Lab/" target="_blank" rel="noopener"><strong>WinCS2Lab</strong></a>.',
+      footer_l: 'Licencia MIT · Estrictamente Solo Red · Cero Telemetría',
+      foot_repo: 'Repositorio GitHub', foot_raw: 'Ver Código Fuente', foot_cs2: 'WinCS2Lab (Suite PC Completa)'
+    };
+
+    function detectDefaultLang() {
+      const qs = new URLSearchParams(window.location.search).get('lang');
+      if (qs === 'es' || qs === 'en') return qs;
+      try {
+        const saved = localStorage.getItem('winjitterlab_lang');
+        if (saved === 'es' || saved === 'en') return saved;
+      } catch (e) {}
+      const langs = (navigator.languages && navigator.languages.length) ? navigator.languages : [navigator.language || navigator.userLanguage || 'en'];
+      return String(langs[0] || 'en').toLowerCase().startsWith('es') ? 'es' : 'en';
+    }
+
+    function setLang(lang, persist) {
+      currentLang = (lang === 'es') ? 'es' : 'en';
+      document.documentElement.lang = currentLang;
+      if (persist) { try { localStorage.setItem('winjitterlab_lang', currentLang); } catch (e) {} }
+      document.getElementById('langEn').classList.toggle('active', currentLang === 'en');
+      document.getElementById('langEs').classList.toggle('active', currentLang === 'es');
+      document.title = (currentLang === 'es')
+        ? 'WinJitterLab — Telemetría de Bufferbloat CS2 y FACEIT, Gráficos de Ping y Optimizador de Red'
+        : enTitle;
+      document.querySelectorAll('[data-i18n]').forEach(el => {
+        const k = el.dataset.i18n;
+        el.textContent = (currentLang === 'es' && esDict[k]) ? esDict[k] : enDefaults[k];
+      });
+      document.querySelectorAll('[data-i18n-html]').forEach(el => {
+        const k = el.dataset.i18nHtml;
+        el.innerHTML = (currentLang === 'es' && esDict[k]) ? esDict[k] : enDefaults[k];
+      });
+    }
+    setLang(detectDefaultLang(), false);
 
     // Live 60 FPS animated Ping & Jitter Waveform demo inside the product preview
     (function () {
