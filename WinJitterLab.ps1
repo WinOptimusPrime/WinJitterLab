@@ -1,17 +1,18 @@
 <#
 .SYNOPSIS
-    WinJitterLab v3.0.0 - Fix CS2 Jitter, Packet Loss & Bufferbloat Without an SQM Router
+    WinJitterLab v4.0 - Fix CS2 Jitter, Packet Loss & Bufferbloat Without an SQM Router
     Run directly from PowerShell:
         irm https://raw.githubusercontent.com/WinOptimusPrime/WinJitterLab/main/WinJitterLab.ps1 | iex
 
 .DESCRIPTION
-    Single-file, zero-dependency, anti-cheat-safe Windows 10/11 60Hz tactical telemetry dashboard:
-      - Live Vector World Map with real-time geolocation, color-coded global CS2/DNS relays,
+    Single-file, zero-dependency, anti-cheat-safe Windows 10/11 60Hz telemetry dashboard & live network auditor:
+      - Auto-Zoom Regional Route Map with 22 live-verified FACEIT & Valve CS2 relays,
         animated 60Hz packet arc, Haversine distance & fiber speed-of-light readout
       - Native C# async 3-Phase SpeedEngine (1. Unloaded -> 2. Download Load -> 3. Upload Load)
-      - 60Hz smooth dual-line Ping & Jitter graph + Percentile Range Bars (Min/Med/P95)
-      - Cloudflare AIM Network Quality Ratings (CS2 Gaming, Streaming, Voice/RTC) + Bloat Grade
-      - Universal vendor-agnostic 1-Click Optimize (CS2 Optimal) + exact pre-change Restore
+      - 60Hz interpolated Ping & Jitter waveform (5Hz rate-limit-safe ICMP) + Percentile Range Bars (Min/Med/P95)
+      - Live 9-Point CS2 Network & Bufferbloat Auditor (locale-independent) + 0-100% Readiness Score
+      - Network Quality Ratings (CS2 Gaming, Streaming, Voice/RTC) + Bloat Grade
+      - Modular 1-Click Optimize (CS2 Optimal) + Customize modal + exact pre-change Restore
 
 .NOTES
     License: MIT
@@ -29,7 +30,7 @@ param(
 )
 
 $ErrorActionPreference = 'Continue'
-$script:Version    = '3.2.0'
+$script:Version    = '4.0.0'
 $script:DataDir    = Join-Path $env:USERPROFILE 'WinJitterLab'
 $script:BackupPath = Join-Path $script:DataDir 'original_machine_defaults.json'
 
@@ -450,11 +451,151 @@ function Resolve-NicEnumValue($Prop, [string]$DisplayPattern, [string]$FallbackR
     return $FallbackRegVal
 }
 
-function Invoke-OneClickOptimizeAction([bool]$DetectedOverProvisioned1GBng = $false) {
+function Write-AppLog([string]$Message, [object]$LogQueue = $null) {
+    $line = "[$(Get-Date -Format 'HH:mm:ss')] $Message"
+    if ($null -ne $LogQueue) { $LogQueue.Enqueue($line) }
+    else { Write-Host $line }
+}
+
+function Get-DefaultNetworkOptions {
+    return [ordered]@{
+        NicBuffers     = $true
+        NicOffloads    = $true
+        NicPowerIrq    = $true
+        NdisBindings   = $true
+        TcpBbr2Pacing  = $true
+        UdpAfdMmcss    = $true
+        CloudflareDns  = $true
+    }
+}
+
+function Get-NetworkAuditSnapshot {
+    $nic = Get-ActiveEthernetAdapter
+    $disRx = 'disabled|deaktiviert|d.sactiv|deshabilitado|uitgeschakeld|wy.{1,2}czony|desativado|disabilitato|off'
+    $enaRx = 'enabled|aktiviert|activ|habilitado|ingeschakeld|w.{1,2}czony|ativado|abilitato|on|always'
+
+    $txVal = $null; $rxVal = $null; $badOffloads = 0; $chkMissing = 0; $hasNic = ($null -ne $nic)
+    $nicRegOk = $false; $irqPriOk = $false; $pacerOff = $true; $extraBindOff = $true
+    $noDelayOk = $false; $dnsCfOk = $false; $linkStr = 'No Active Wired NIC'
+
+    if ($nic) {
+        $linkStr = "$($nic.Name) ($($nic.LinkSpeed))"
+        $props = @(Get-NetAdapterAdvancedProperty -Name $nic.Name -ErrorAction SilentlyContinue)
+        $offloadKeys = @('*InterruptModeration','ITR','*FlowControl','*EEE','EEELinkAdvertisement','AdvancedEEE','EnableGreenEthernet','GreenEthernet','GigaLite','PowerSavingMode','*LsoV2IPv4','*LsoV2IPv6','*RscIPv4','*RscIPv6')
+        $chkKeys = @('*IPChecksumOffloadIPv4','*TCPChecksumOffloadIPv4','*TCPChecksumOffloadIPv6','*UDPChecksumOffloadIPv4','*UDPChecksumOffloadIPv6')
+        foreach ($p in $props) {
+            $kw = [string]$p.RegistryKeyword; $dn = [string]$p.DisplayName; $dv = [string]$p.DisplayValue; $rv = ($p.RegistryValue -join ',')
+            if ($kw -in '*TransmitBuffers','TransmitBuffers' -or $dn -match '^Transmit\s+Buffers$') { $txVal = $rv }
+            if ($kw -in '*ReceiveBuffers','ReceiveBuffers'   -or $dn -match '^Receive\s+Buffers$')  { $rxVal = $rv }
+            if ($kw -in $offloadKeys) {
+                if ($rv -ne '0' -and $dv -notmatch "^($disRx)$") { $badOffloads++ }
+            }
+            if ($kw -in $chkKeys) {
+                if ($rv -ne '3' -and $dv -notmatch 'Rx\s*&\s*Tx') { $chkMissing++ }
+            }
+        }
+        $guid = [string]$nic.InterfaceGuid
+        $nicRegPath = Get-NicClassRegPath -InterfaceGuid $guid
+        if ($nicRegPath -and (Test-Path $nicRegPath)) {
+            $nr = Get-ItemProperty -Path $nicRegPath -ErrorAction SilentlyContinue
+            $nicRegOk = ($nr.PnPCapabilities -eq 24)
+        }
+        if ($nic.PnPDeviceID) {
+            $affPath = "HKLM:\SYSTEM\CurrentControlSet\Enum\$($nic.PnPDeviceID)\Device Parameters\Interrupt Management\Affinity Policy"
+            if (Test-Path $affPath) {
+                $ap = Get-ItemProperty -Path $affPath -ErrorAction SilentlyContinue
+                $irqPriOk = ($ap.DevicePriority -eq 3)
+            }
+        }
+        $bMap = @{}
+        Get-NetAdapterBinding -Name $nic.Name -ErrorAction SilentlyContinue | ForEach-Object { $bMap[$_.ComponentID] = [bool]$_.Enabled }
+        if ($bMap.ContainsKey('ms_pacer')) { $pacerOff = (-not $bMap['ms_pacer']) }
+        foreach ($cid in @('ms_lldp','ms_lltdio','ms_rspndr')) {
+            if ($bMap.ContainsKey($cid) -and $bMap[$cid]) { $extraBindOff = $false }
+        }
+        if ($guid) {
+            $tcpIf = Get-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\$guid" -ErrorAction SilentlyContinue
+            $noDelayOk = ($tcpIf -and $tcpIf.TcpAckFrequency -eq 1 -and $tcpIf.TCPNoDelay -eq 1)
+        }
+        $dnsList = @((Get-DnsClientServerAddress -InterfaceAlias $nic.Name -AddressFamily IPv4 -ErrorAction SilentlyContinue).ServerAddresses)
+        $dnsCfOk = ($dnsList -contains '1.1.1.1')
+    }
+
+    $inet = Get-NetTCPSetting -SettingName 'Internet' -ErrorAction SilentlyContinue
+    $cong = if ($inet) { [string]$inet.CongestionProvider } else { 'Unknown' }
+    $tcpGlob = (netsh int tcp show global 2>$null) -join "`n"
+    $pacingAlways = ($tcpGlob -match 'Pacing\s+Profile\s*:\s*always')
+    $rscOff = ($tcpGlob -match "Receive-Side Coalescing State\s*:\s*($disRx)" -or ($tcpGlob -match 'Coalescing.*:\s*disabled'))
+    $udpLines = @(netsh int udp show global 2>$null | Where-Object { $_ -match ':' })
+    $uroOff = ($udpLines.Count -ge 1 -and ($udpLines[0] -match $disRx))
+    $usoOff = ($udpLines.Count -ge 2 -and ($udpLines[1] -match $disRx))
+    $v4LbLine = (netsh int ipv4 show global 2>$null | Select-String 'Loopback.*Mtu|Mtu.*Loopback' | Select-Object -First 1) -join ''
+    $v6LbLine = (netsh int ipv6 show global 2>$null | Select-String 'Loopback.*Mtu|Mtu.*Loopback' | Select-Object -First 1) -join ''
+    $lbSafe = (($v4LbLine -match $disRx) -and ($v6LbLine -match $disRx))
+
+    $afdReg   = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\AFD\Parameters' -ErrorAction SilentlyContinue
+    $mmcssReg = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile' -ErrorAction SilentlyContinue
+    $kernReg  = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\kernel' -ErrorAction SilentlyContinue
+    $ptReg    = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Power\PowerThrottling' -ErrorAction SilentlyContinue
+    $ntiOff = $false
+    if ($null -ne $mmcssReg.NetworkThrottlingIndex) {
+        try { $v64 = [int64]$mmcssReg.NetworkThrottlingIndex; $ntiOff = ($v64 -eq -1 -or $v64 -eq 4294967295) } catch {}
+    }
+    $aspmHex = (powercfg /qh SCHEME_CURRENT SUB_PCIEXPRESS ASPM 2>$null | Select-String ':\s*0x[0-9a-fA-F]{8}' | Select-Object -First 1) -join ''
+    $usbHex  = (powercfg /qh SCHEME_CURRENT 2a737441-1930-4402-8d77-b2bebba308a3 48e6b7a6-50f5-4782-a5d4-53bb8f07e226 2>$null | Select-String ':\s*0x[0-9a-fA-F]{8}' | Select-Object -First 1) -join ''
+    $aspmZero = ($aspmHex -match '0x00000000')
+    $usbZero  = ($usbHex  -match '0x00000000')
+
+    $bufOk    = ($hasNic -and ($txVal -eq '512' -or $null -eq $txVal) -and ($rxVal -eq '512' -or $null -eq $rxVal))
+    $offOk    = ($hasNic -and $badOffloads -eq 0 -and $chkMissing -eq 0)
+    $pwrIrqOk = ($hasNic -and $nicRegOk -and $irqPriOk)
+    $ndisOk   = ($hasNic -and $pacerOff -and $extraBindOff)
+    $bbrOk    = ($cong -eq 'BBR2' -and $pacingAlways -and $lbSafe)
+    $udpOk    = ($uroOff -and $usoOff)
+    $dnsTcpOk = ($hasNic -and $noDelayOk -and $dnsCfOk)
+    $osOk     = ($afdReg.FastSendDatagramThreshold -eq 1500 -and $ntiOff -and $kernReg.GlobalTimerResolutionRequests -eq 1 -and $ptReg.PowerThrottlingOff -eq 1 -and $aspmZero -and $usbZero)
+    $hasBak   = (Test-Path $script:BackupPath -ErrorAction SilentlyContinue)
+
+    $checklist = @(
+        [PSCustomObject]@{ Category = 'NIC TX & RX Ring Buffers';       Ok = $bufOk;    Detail = "TX=$(if($txVal){$txVal}else{'N/A'}) | RX=$(if($rxVal){$rxVal}else{'N/A'}) (Target: 512 / 512)" },
+        [PSCustomObject]@{ Category = 'NIC Offloads, EEE & IntMod Off'; Ok = $offOk;    Detail = "Active bloat props: $badOffloads | Missing HW Checksums: $chkMissing" },
+        [PSCustomObject]@{ Category = 'NIC Power & High IRQ Priority';  Ok = $pwrIrqOk; Detail = "PnPCapabilities=24:$nicRegOk | DevicePriority=High:$irqPriOk" },
+        [PSCustomObject]@{ Category = 'NDIS Filters (ms_pacer Off)';    Ok = $ndisOk;   Detail = "ms_pacer Off:$pacerOff | LLDP/LLTD/Rspndr Off:$extraBindOff" },
+        [PSCustomObject]@{ Category = 'Safe Win11 BBRv2 + Pacing';      Ok = $bbrOk;    Detail = "TCP:$cong | Pacing=always:$pacingAlways | LoopbackMTU Safe:$lbSafe" },
+        [PSCustomObject]@{ Category = 'UDP URO/USO & TCP RSC Off';      Ok = $udpOk;    Detail = "UDP URO Off:$uroOff | USO Off:$usoOff | TCP RSC Off:$rscOff" },
+        [PSCustomObject]@{ Category = 'TCP NoDelay & Cloudflare DNS';   Ok = $dnsTcpOk; Detail = "TcpAckFreq/NoDelay=1:$noDelayOk | Cloudflare 1.1.1.1:$dnsCfOk" },
+        [PSCustomObject]@{ Category = 'AFD, MMCSS, Timer & ASPM/USB';   Ok = $osOk;     Detail = "AFD=1500:$($afdReg.FastSendDatagramThreshold -eq 1500) | MMCSS:$ntiOff | Timer:$($kernReg.GlobalTimerResolutionRequests -eq 1) | ASPM/USB=0:$($aspmZero -and $usbZero)" },
+        [PSCustomObject]@{ Category = 'Pre-Change Defaults Snapshot';   Ok = $hasBak;   Detail = $(if ($hasBak) { "Saved at original_machine_defaults.json (1-Click Restore ready)" } else { "Will auto-scan & save before first change" }) }
+    )
+    $passed = @($checklist | Where-Object { $_.Ok }).Count
+    $score  = [int][Math]::Round(($passed / $checklist.Count) * 100.0, 0)
+
+    return [PSCustomObject]@{
+        NicName      = if ($nic) { $nic.Name } else { 'None' }
+        LinkText     = $linkStr
+        Congestion   = $cong
+        LoopbackSafe = $lbSafe
+        HasBackup    = $hasBak
+        Passed       = $passed
+        Total        = $checklist.Count
+        Score        = $score
+        Checklist    = $checklist
+    }
+}
+
+function Invoke-OneClickOptimizeAction(
+    [bool]$DetectedOverProvisioned1GBng = $false,
+    [System.Collections.IDictionary]$Options = $null,
+    [object]$LogQueue = $null
+) {
     if (-not (Test-IsAdmin)) { return "[ADMIN REQUIRED] Reopen PowerShell as Administrator to run 1-Click Optimize." }
     $nic = Get-ActiveEthernetAdapter
     if (-not $nic) { return "[ERROR] No active Ethernet adapter detected." }
-    $null = Save-BaselineOnce -NicName $nic.Name
+    $opt = if ($Options) { $Options } else { Get-DefaultNetworkOptions }
+
+    Write-AppLog "Scanning & preserving original machine defaults before changes..." $LogQueue
+    $bakMsg = Save-BaselineOnce -NicName $nic.Name
+    Write-AppLog $bakMsg $LogQueue
 
     $disableKeywords = @(
         '*InterruptModeration','ITR','*FlowControl','*EEE','EEELinkAdvertisement','AdvancedEEE',
@@ -471,145 +612,175 @@ function Invoke-OneClickOptimizeAction([bool]$DetectedOverProvisioned1GBng = $fa
     $vlanProp = $existing | Where-Object { $_.RegistryKeyword -eq 'VlanID' -or $_.DisplayName -match '^VLAN ID$' } | Select-Object -First 1
     $hasVlan  = ($vlanProp -and ($vlanProp.DisplayValue -match '^[1-9]\d*$'))
 
-    foreach ($prop in $existing) {
-        $kw = [string]$prop.RegistryKeyword; $dn = [string]$prop.DisplayName; $curReg = ($prop.RegistryValue -join ',')
+    if ($opt.NicBuffers -or $opt.NicOffloads -or $DetectedOverProvisioned1GBng) {
+        Write-AppLog "Tuning Ethernet adapter '$($nic.Name)' ($($nic.InterfaceDescription))..." $LogQueue
+        foreach ($prop in $existing) {
+            $kw = [string]$prop.RegistryKeyword; $dn = [string]$prop.DisplayName; $curReg = ($prop.RegistryValue -join ',')
 
-        if ($kw -in '*TransmitBuffers','*ReceiveBuffers','TransmitBuffers','ReceiveBuffers' -or $dn -match '^(Transmit|Receive)\s+Buffers$') {
-            if ($null -ne $prop.NumericParameterMinValue -and $null -ne $prop.NumericParameterMaxValue) {
-                $minV = [int]$prop.NumericParameterMinValue; $maxV = [int]$prop.NumericParameterMaxValue
-                $stepV = if ($prop.NumericParameterStepValue -and [int]$prop.NumericParameterStepValue -gt 0) { [int]$prop.NumericParameterStepValue } else { 1 }
-                $clamped = [Math]::Max($minV, [Math]::Min($maxV, 512))
-                $snapped = $minV + ([int][Math]::Round(($clamped - $minV) / $stepV) * $stepV)
-                $snapped = [Math]::Max($minV, [Math]::Min($maxV, $snapped))
-                if ($curReg -ne [string]$snapped) { Set-NetAdapterAdvancedProperty -Name $nic.Name -RegistryKeyword $kw -RegistryValue $snapped -NoRestart -ErrorAction SilentlyContinue; $changedCount++ }
+            if ($opt.NicBuffers -and ($kw -in '*TransmitBuffers','*ReceiveBuffers','TransmitBuffers','ReceiveBuffers' -or $dn -match '^(Transmit|Receive)\s+Buffers$')) {
+                if ($null -ne $prop.NumericParameterMinValue -and $null -ne $prop.NumericParameterMaxValue) {
+                    $minV = [int]$prop.NumericParameterMinValue; $maxV = [int]$prop.NumericParameterMaxValue
+                    $stepV = if ($prop.NumericParameterStepValue -and [int]$prop.NumericParameterStepValue -gt 0) { [int]$prop.NumericParameterStepValue } else { 1 }
+                    $clamped = [Math]::Max($minV, [Math]::Min($maxV, 512))
+                    $snapped = $minV + ([int][Math]::Round(($clamped - $minV) / $stepV) * $stepV)
+                    $snapped = [Math]::Max($minV, [Math]::Min($maxV, $snapped))
+                    if ($curReg -ne [string]$snapped) { Set-NetAdapterAdvancedProperty -Name $nic.Name -RegistryKeyword $kw -RegistryValue $snapped -NoRestart -ErrorAction SilentlyContinue; $changedCount++ }
+                }
+                continue
             }
-            continue
-        }
-        if ($kw -in $checksumKeywords -or $dn -match '(IPv4|TCP|UDP)\s+Checksum\s+Offload') {
-            $want = Resolve-NicEnumValue -Prop $prop -DisplayPattern 'Rx\s*&\s*Tx\s*Enabled' -FallbackRegVal '3'
-            if ($want -and $curReg -ne $want) { Set-NetAdapterAdvancedProperty -Name $nic.Name -RegistryKeyword $kw -RegistryValue $want -NoRestart -ErrorAction SilentlyContinue; $changedCount++ }
-            continue
-        }
-        if ($kw -eq 'WolShutdownLinkSpeed' -or $dn -match 'WOL\s*&\s*Shutdown\s*Link\s*Speed') {
-            $want = Resolve-NicEnumValue -Prop $prop -DisplayPattern 'Not\s*Speed\s*Down'
-            if ($want -and $curReg -ne $want) { Set-NetAdapterAdvancedProperty -Name $nic.Name -RegistryKeyword $kw -RegistryValue $want -NoRestart -ErrorAction SilentlyContinue; $changedCount++ }
-            continue
-        }
-        if (-not $hasVlan -and ($kw -eq '*PriorityVLANTag' -or $dn -match 'Priority\s*&\s*VLAN')) {
-            $want = Resolve-NicEnumValue -Prop $prop -DisplayPattern 'Disabled' -FallbackRegVal '0'
-            if ($want -and $curReg -ne $want) { Set-NetAdapterAdvancedProperty -Name $nic.Name -RegistryKeyword $kw -RegistryValue $want -NoRestart -ErrorAction SilentlyContinue; $changedCount++ }
-            continue
-        }
-        if ($DetectedOverProvisioned1GBng -and ($kw -eq '*SpeedDuplex' -or $dn -match 'Speed\s*&\s*Duplex')) {
-            $want = Resolve-NicEnumValue -Prop $prop -DisplayPattern '1\.0\s*Gbps\s*Full|1000\s*Mbps\s*Full'
-            if ($want -and $curReg -ne $want) { Set-NetAdapterAdvancedProperty -Name $nic.Name -RegistryKeyword $kw -RegistryValue $want -NoRestart -ErrorAction SilentlyContinue; $changedCount++ }
-            continue
-        }
-        if ($kw -in $disableKeywords -or $dn -match $disableNameRegex) {
-            $want = Resolve-NicEnumValue -Prop $prop -DisplayPattern '^(Disabled|Off)$' -FallbackRegVal '0'
-            if ($want -and $curReg -ne $want) { Set-NetAdapterAdvancedProperty -Name $nic.Name -RegistryKeyword $kw -RegistryValue $want -NoRestart -ErrorAction SilentlyContinue; $changedCount++ }
+            if ($opt.NicOffloads -and ($kw -in $checksumKeywords -or $dn -match '(IPv4|TCP|UDP)\s+Checksum\s+Offload')) {
+                $want = Resolve-NicEnumValue -Prop $prop -DisplayPattern 'Rx\s*&\s*Tx\s*Enabled' -FallbackRegVal '3'
+                if ($want -and $curReg -ne $want) { Set-NetAdapterAdvancedProperty -Name $nic.Name -RegistryKeyword $kw -RegistryValue $want -NoRestart -ErrorAction SilentlyContinue; $changedCount++ }
+                continue
+            }
+            if ($opt.NicOffloads -and ($kw -eq 'WolShutdownLinkSpeed' -or $dn -match 'WOL\s*&\s*Shutdown\s*Link\s*Speed')) {
+                $want = Resolve-NicEnumValue -Prop $prop -DisplayPattern 'Not\s*Speed\s*Down'
+                if ($want -and $curReg -ne $want) { Set-NetAdapterAdvancedProperty -Name $nic.Name -RegistryKeyword $kw -RegistryValue $want -NoRestart -ErrorAction SilentlyContinue; $changedCount++ }
+                continue
+            }
+            if ($opt.NicOffloads -and -not $hasVlan -and ($kw -eq '*PriorityVLANTag' -or $dn -match 'Priority\s*&\s*VLAN')) {
+                $want = Resolve-NicEnumValue -Prop $prop -DisplayPattern 'Disabled' -FallbackRegVal '0'
+                if ($want -and $curReg -ne $want) { Set-NetAdapterAdvancedProperty -Name $nic.Name -RegistryKeyword $kw -RegistryValue $want -NoRestart -ErrorAction SilentlyContinue; $changedCount++ }
+                continue
+            }
+            if ($DetectedOverProvisioned1GBng -and ($kw -eq '*SpeedDuplex' -or $dn -match 'Speed\s*&\s*Duplex')) {
+                $want = Resolve-NicEnumValue -Prop $prop -DisplayPattern '1\.0\s*Gbps\s*Full|1000\s*Mbps\s*Full'
+                if ($want -and $curReg -ne $want) { Set-NetAdapterAdvancedProperty -Name $nic.Name -RegistryKeyword $kw -RegistryValue $want -NoRestart -ErrorAction SilentlyContinue; $changedCount++ }
+                continue
+            }
+            if ($opt.NicOffloads -and ($kw -in $disableKeywords -or $dn -match $disableNameRegex)) {
+                $want = Resolve-NicEnumValue -Prop $prop -DisplayPattern '^(Disabled|Off)$' -FallbackRegVal '0'
+                if ($want -and $curReg -ne $want) { Set-NetAdapterAdvancedProperty -Name $nic.Name -RegistryKeyword $kw -RegistryValue $want -NoRestart -ErrorAction SilentlyContinue; $changedCount++ }
+            }
         }
     }
 
-    Disable-NetAdapterPowerManagement -Name $nic.Name -NoRestart -ErrorAction SilentlyContinue
     $guid = [string]$nic.InterfaceGuid
-    $nicRegPath = Get-NicClassRegPath -InterfaceGuid $guid
-    if ($nicRegPath -and (Test-Path $nicRegPath)) {
-        Set-ItemProperty -Path $nicRegPath -Name 'PnPCapabilities' -Value 24 -Type DWord -ErrorAction SilentlyContinue
-        if (Get-ItemProperty -Path $nicRegPath -Name 'PowerDownPll' -ErrorAction SilentlyContinue) { Set-ItemProperty -Path $nicRegPath -Name 'PowerDownPll' -Value '0' -ErrorAction SilentlyContinue }
-    }
-    if ($nic.PnPDeviceID) {
-        $nicAffPath = "HKLM:\SYSTEM\CurrentControlSet\Enum\$($nic.PnPDeviceID)\Device Parameters\Interrupt Management\Affinity Policy"
-        if (-not (Test-Path $nicAffPath)) { New-Item -Path $nicAffPath -Force -ErrorAction SilentlyContinue | Out-Null }
-        Set-ItemProperty -Path $nicAffPath -Name 'DevicePriority' -Value 3 -Type DWord -ErrorAction SilentlyContinue
-    }
-    foreach ($cid in @('ms_pacer','ms_lldp','ms_lltdio','ms_rspndr')) {
-        $b = Get-NetAdapterBinding -Name $nic.Name -ComponentID $cid -ErrorAction SilentlyContinue
-        if ($b -and $b.Enabled) { Disable-NetAdapterBinding -Name $nic.Name -ComponentID $cid -ErrorAction SilentlyContinue | Out-Null; $changedCount++ }
-    }
-    Get-NetQosPolicy -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'Upload-Bufferbloat-Cap' } | ForEach-Object {
-        Remove-NetQosPolicy -Name $_.Name -Confirm:$false -ErrorAction SilentlyContinue
-    }
-
-    netsh int tcp set global rss=enabled | Out-Null
-    netsh int tcp set global rsc=disabled | Out-Null
-    netsh int udp set global uro=disabled | Out-Null
-    netsh int udp set global uso=disabled | Out-Null
-    netsh int teredo set state disabled | Out-Null
-    netsh int isatap set state disabled | Out-Null
-    netsh int 6to4 set state disabled | Out-Null
-
-    if ($guid) {
-        $tcpIfPath = "HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\$guid"
-        if (Test-Path $tcpIfPath) {
-            Set-ItemProperty -Path $tcpIfPath -Name 'TcpAckFrequency' -Value 1 -Type DWord -ErrorAction SilentlyContinue
-            Set-ItemProperty -Path $tcpIfPath -Name 'TCPNoDelay'      -Value 1 -Type DWord -ErrorAction SilentlyContinue
+    if ($opt.NicPowerIrq) {
+        Write-AppLog "Disabling NIC power management & setting High Interrupt Priority (MSI-X kept)..." $LogQueue
+        Disable-NetAdapterPowerManagement -Name $nic.Name -NoRestart -ErrorAction SilentlyContinue
+        $nicRegPath = Get-NicClassRegPath -InterfaceGuid $guid
+        if ($nicRegPath -and (Test-Path $nicRegPath)) {
+            Set-ItemProperty -Path $nicRegPath -Name 'PnPCapabilities' -Value 24 -Type DWord -ErrorAction SilentlyContinue
+            if (Get-ItemProperty -Path $nicRegPath -Name 'PowerDownPll' -ErrorAction SilentlyContinue) { Set-ItemProperty -Path $nicRegPath -Name 'PowerDownPll' -Value '0' -ErrorAction SilentlyContinue }
         }
-        $netbtIfPath = "HKLM:\SYSTEM\CurrentControlSet\Services\NetBT\Parameters\Interfaces\Tcpip_$guid"
-        if (Test-Path $netbtIfPath) { Set-ItemProperty -Path $netbtIfPath -Name 'NetbiosOptions' -Value 2 -Type DWord -ErrorAction SilentlyContinue }
+        if ($nic.PnPDeviceID) {
+            $nicAffPath = "HKLM:\SYSTEM\CurrentControlSet\Enum\$($nic.PnPDeviceID)\Device Parameters\Interrupt Management\Affinity Policy"
+            if (-not (Test-Path $nicAffPath)) { New-Item -Path $nicAffPath -Force -ErrorAction SilentlyContinue | Out-Null }
+            Set-ItemProperty -Path $nicAffPath -Name 'DevicePriority' -Value 3 -Type DWord -ErrorAction SilentlyContinue
+        }
     }
-    Set-DnsClientServerAddress -InterfaceAlias $nic.Name -ServerAddresses ('1.1.1.1','1.0.0.1','2606:4700:4700::1111','2606:4700:4700::1001') -ErrorAction SilentlyContinue
 
-    $afdPath = 'HKLM:\SYSTEM\CurrentControlSet\Services\AFD\Parameters'
-    if (-not (Test-Path $afdPath)) { New-Item -Path $afdPath -Force -ErrorAction SilentlyContinue | Out-Null }
-    Set-ItemProperty -Path $afdPath -Name 'FastSendDatagramThreshold' -Value 1500 -Type DWord -ErrorAction SilentlyContinue
-    Set-ItemProperty -Path $afdPath -Name 'FastCopyReceiveThreshold'  -Value 1500 -Type DWord -ErrorAction SilentlyContinue
-
-    $mmcssPath = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile'
-    if (Test-Path $mmcssPath) {
-        Set-ItemProperty -Path $mmcssPath -Name 'NetworkThrottlingIndex' -Value ([uint32]0xFFFFFFFF) -Type DWord -ErrorAction SilentlyContinue
-        Set-ItemProperty -Path $mmcssPath -Name 'SystemResponsiveness'   -Value 10 -Type DWord -ErrorAction SilentlyContinue
+    if ($opt.NdisBindings) {
+        Write-AppLog "Disabling ms_pacer, LLDP, LLTD & Responder NDIS filter bindings..." $LogQueue
+        foreach ($cid in @('ms_pacer','ms_lldp','ms_lltdio','ms_rspndr')) {
+            $b = Get-NetAdapterBinding -Name $nic.Name -ComponentID $cid -ErrorAction SilentlyContinue
+            if ($b -and $b.Enabled) { Disable-NetAdapterBinding -Name $nic.Name -ComponentID $cid -ErrorAction SilentlyContinue | Out-Null; $changedCount++ }
+        }
+        Get-NetQosPolicy -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'Upload-Bufferbloat-Cap' } | ForEach-Object {
+            Remove-NetQosPolicy -Name $_.Name -Confirm:$false -ErrorAction SilentlyContinue
+        }
     }
-    $gamesPath = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile\Tasks\Games'
-    if (Test-Path $gamesPath) {
-        Set-ItemProperty -Path $gamesPath -Name 'GPU Priority'        -Value 8      -Type DWord  -ErrorAction SilentlyContinue
-        Set-ItemProperty -Path $gamesPath -Name 'Priority'            -Value 6      -Type DWord  -ErrorAction SilentlyContinue
-        Set-ItemProperty -Path $gamesPath -Name 'Scheduling Category' -Value 'High' -Type String -ErrorAction SilentlyContinue
-        Set-ItemProperty -Path $gamesPath -Name 'SFIO Priority'       -Value 'High' -Type String -ErrorAction SilentlyContinue
+
+    if ($opt.UdpAfdMmcss) {
+        Write-AppLog "Applying UDP URO/USO off, TCP RSS/NoDelay, AFD=1500, MMCSS, Timer & AC ASPM/USB=0..." $LogQueue
+        netsh int tcp set global rss=enabled | Out-Null
+        netsh int tcp set global rsc=disabled | Out-Null
+        netsh int udp set global uro=disabled | Out-Null
+        netsh int udp set global uso=disabled | Out-Null
+        netsh int teredo set state disabled | Out-Null
+        netsh int isatap set state disabled | Out-Null
+        netsh int 6to4 set state disabled | Out-Null
+
+        if ($guid) {
+            $tcpIfPath = "HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\$guid"
+            if (Test-Path $tcpIfPath) {
+                Set-ItemProperty -Path $tcpIfPath -Name 'TcpAckFrequency' -Value 1 -Type DWord -ErrorAction SilentlyContinue
+                Set-ItemProperty -Path $tcpIfPath -Name 'TCPNoDelay'      -Value 1 -Type DWord -ErrorAction SilentlyContinue
+            }
+            $netbtIfPath = "HKLM:\SYSTEM\CurrentControlSet\Services\NetBT\Parameters\Interfaces\Tcpip_$guid"
+            if (Test-Path $netbtIfPath) { Set-ItemProperty -Path $netbtIfPath -Name 'NetbiosOptions' -Value 2 -Type DWord -ErrorAction SilentlyContinue }
+        }
+
+        $afdPath = 'HKLM:\SYSTEM\CurrentControlSet\Services\AFD\Parameters'
+        if (-not (Test-Path $afdPath)) { New-Item -Path $afdPath -Force -ErrorAction SilentlyContinue | Out-Null }
+        Set-ItemProperty -Path $afdPath -Name 'FastSendDatagramThreshold' -Value 1500 -Type DWord -ErrorAction SilentlyContinue
+        Set-ItemProperty -Path $afdPath -Name 'FastCopyReceiveThreshold'  -Value 1500 -Type DWord -ErrorAction SilentlyContinue
+
+        $mmcssPath = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile'
+        if (Test-Path $mmcssPath) {
+            Set-ItemProperty -Path $mmcssPath -Name 'NetworkThrottlingIndex' -Value ([uint32]0xFFFFFFFF) -Type DWord -ErrorAction SilentlyContinue
+            Set-ItemProperty -Path $mmcssPath -Name 'SystemResponsiveness'   -Value 10 -Type DWord -ErrorAction SilentlyContinue
+        }
+        $gamesPath = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile\Tasks\Games'
+        if (Test-Path $gamesPath) {
+            Set-ItemProperty -Path $gamesPath -Name 'GPU Priority'        -Value 8      -Type DWord  -ErrorAction SilentlyContinue
+            Set-ItemProperty -Path $gamesPath -Name 'Priority'            -Value 6      -Type DWord  -ErrorAction SilentlyContinue
+            Set-ItemProperty -Path $gamesPath -Name 'Scheduling Category' -Value 'High' -Type String -ErrorAction SilentlyContinue
+            Set-ItemProperty -Path $gamesPath -Name 'SFIO Priority'       -Value 'High' -Type String -ErrorAction SilentlyContinue
+        }
+        $doPath = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization'
+        if (-not (Test-Path $doPath)) { New-Item -Path $doPath -Force -ErrorAction SilentlyContinue | Out-Null }
+        Set-ItemProperty -Path $doPath -Name 'DODownloadMode' -Value 0 -Type DWord -ErrorAction SilentlyContinue
+
+        $ptPath = 'HKLM:\SYSTEM\CurrentControlSet\Control\Power\PowerThrottling'
+        if (-not (Test-Path $ptPath)) { New-Item -Path $ptPath -Force -ErrorAction SilentlyContinue | Out-Null }
+        Set-ItemProperty -Path $ptPath -Name 'PowerThrottlingOff' -Value 1 -Type DWord -ErrorAction SilentlyContinue
+
+        $kernPath = 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\kernel'
+        if (Test-Path $kernPath) { Set-ItemProperty -Path $kernPath -Name 'GlobalTimerResolutionRequests' -Value 1 -Type DWord -ErrorAction SilentlyContinue }
+        & powercfg.exe /setacvalueindex SCHEME_CURRENT SUB_PCIEXPRESS ASPM 0 2>$null
+        & powercfg.exe /setacvalueindex SCHEME_CURRENT 2a737441-1930-4402-8d77-b2bebba308a3 48e6b7a6-50f5-4782-a5d4-53bb8f07e226 0 2>$null
+        & powercfg.exe /setactive SCHEME_CURRENT 2>$null
     }
-    $doPath = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization'
-    if (-not (Test-Path $doPath)) { New-Item -Path $doPath -Force -ErrorAction SilentlyContinue | Out-Null }
-    Set-ItemProperty -Path $doPath -Name 'DODownloadMode' -Value 0 -Type DWord -ErrorAction SilentlyContinue
 
-    $ptPath = 'HKLM:\SYSTEM\CurrentControlSet\Control\Power\PowerThrottling'
-    if (-not (Test-Path $ptPath)) { New-Item -Path $ptPath -Force -ErrorAction SilentlyContinue | Out-Null }
-    Set-ItemProperty -Path $ptPath -Name 'PowerThrottlingOff' -Value 1 -Type DWord -ErrorAction SilentlyContinue
-
-    $kernPath = 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\kernel'
-    if (Test-Path $kernPath) { Set-ItemProperty -Path $kernPath -Name 'GlobalTimerResolutionRequests' -Value 1 -Type DWord -ErrorAction SilentlyContinue }
-    & powercfg.exe /setacvalueindex SCHEME_CURRENT SUB_PCIEXPRESS ASPM 0 2>$null
-    & powercfg.exe /setacvalueindex SCHEME_CURRENT 2a737441-1930-4402-8d77-b2bebba308a3 48e6b7a6-50f5-4782-a5d4-53bb8f07e226 0 2>$null
-    & powercfg.exe /setactive SCHEME_CURRENT 2>$null
-
-    if ($changedCount -gt 0) { Restart-NetAdapter -Name $nic.Name -ErrorAction SilentlyContinue; $null = Wait-NicUp -NicName $nic.Name }
-
-    netsh int ipv4 set global loopbacklargemtu=disable | Out-Null
-    netsh int ipv6 set global loopbacklargemtu=disable | Out-Null
-    netsh int tcp set global autotuninglevel=normal | Out-Null
-    netsh int tcp set global ecncapability=disabled | Out-Null
-    netsh int tcp set global pacingprofile=always | Out-Null
-    netsh int tcp set supplemental Template=Internet CongestionProvider=bbr2 | Out-Null
-    netsh int tcp set supplemental Template=InternetCustom CongestionProvider=bbr2 | Out-Null
-
-    $allPass = $true
-    foreach ($addr in @([System.Net.IPAddress]::Loopback, [System.Net.IPAddress]::IPv6Loopback)) {
-        foreach ($sz in @(4096, 65536, 262144)) { if (-not (Test-LoopbackTcp -Addr $addr -SizeBytes $sz)) { $allPass = $false } }
+    if ($opt.CloudflareDns) {
+        Write-AppLog "Setting Cloudflare IPv4/IPv6 DNS (1.1.1.1 / 1.0.0.1) on '$($nic.Name)'..." $LogQueue
+        Set-DnsClientServerAddress -InterfaceAlias $nic.Name -ServerAddresses ('1.1.1.1','1.0.0.1','2606:4700:4700::1111','2606:4700:4700::1001') -ErrorAction SilentlyContinue
     }
-    $bbrNote = 'Safe BBRv2 + Pacing=always (6/6 loopback PASS)'
-    if (-not $allPass) {
-        netsh int tcp set supplemental Template=Internet CongestionProvider=cubic | Out-Null
-        netsh int tcp set supplemental Template=InternetCustom CongestionProvider=cubic | Out-Null
-        netsh int ipv4 set global loopbacklargemtu=enable | Out-Null
-        netsh int ipv6 set global loopbacklargemtu=enable | Out-Null
-        $bbrNote = 'CUBIC kept (auto-rolled back BBRv2 for loopback safety)'
+
+    if ($changedCount -gt 0) {
+        Write-AppLog "Restarting Ethernet adapter '$($nic.Name)' ($changedCount NIC properties updated)..." $LogQueue
+        Restart-NetAdapter -Name $nic.Name -ErrorAction SilentlyContinue
+        $null = Wait-NicUp -NicName $nic.Name
+    }
+
+    $bbrNote = 'TCP unchanged'
+    if ($opt.TcpBbr2Pacing) {
+        Write-AppLog "Applying Safe Win11 BBRv2 + Kernel Pacing (always) + loopbacklargemtu=disable..." $LogQueue
+        netsh int ipv4 set global loopbacklargemtu=disable | Out-Null
+        netsh int ipv6 set global loopbacklargemtu=disable | Out-Null
+        netsh int tcp set global autotuninglevel=normal | Out-Null
+        netsh int tcp set global ecncapability=disabled | Out-Null
+        netsh int tcp set global pacingprofile=always | Out-Null
+        netsh int tcp set supplemental Template=Internet CongestionProvider=bbr2 | Out-Null
+        netsh int tcp set supplemental Template=InternetCustom CongestionProvider=bbr2 | Out-Null
+
+        Write-AppLog "Running 6 live IPv4/IPv6 loopback safety tests (Steam/Discord protection)..." $LogQueue
+        $allPass = $true
+        foreach ($addr in @([System.Net.IPAddress]::Loopback, [System.Net.IPAddress]::IPv6Loopback)) {
+            foreach ($sz in @(4096, 65536, 262144)) { if (-not (Test-LoopbackTcp -Addr $addr -SizeBytes $sz)) { $allPass = $false } }
+        }
+        $bbrNote = 'Safe BBRv2 + Pacing=always (6/6 loopback PASS)'
+        if (-not $allPass) {
+            Write-AppLog "Loopback stress check failed -> auto-rolling back BBRv2 to CUBIC safely." $LogQueue
+            netsh int tcp set supplemental Template=Internet CongestionProvider=cubic | Out-Null
+            netsh int tcp set supplemental Template=InternetCustom CongestionProvider=cubic | Out-Null
+            netsh int ipv4 set global loopbacklargemtu=enable | Out-Null
+            netsh int ipv6 set global loopbacklargemtu=enable | Out-Null
+            $bbrNote = 'CUBIC kept (auto-rolled back BBRv2 for loopback safety)'
+        }
     }
     $bngNote = if ($DetectedOverProvisioned1GBng) { ' + 1.0G ISP-BNG bypass' } else { '' }
-    return "[1-CLICK OPTIMIZED] Full CS2 stack applied on '$($nic.Name)' (TX/RX=512, offloads/EEE/WoL off, DNS, MMCSS, Timer, ASPM/USB, $bbrNote$bngNote). Original defaults saved for Restore."
+    $summary = "[1-CLICK OPTIMIZED] CS2 network stack applied on '$($nic.Name)' ($bbrNote$bngNote). Original defaults saved for Restore."
+    Write-AppLog $summary $LogQueue
+    return $summary
 }
 
-function Invoke-RestoreSavedDefaultsAction {
+function Invoke-RestoreSavedDefaultsAction([object]$LogQueue = $null) {
     if (-not (Test-IsAdmin)) { return "[ADMIN REQUIRED] Reopen PowerShell as Administrator to restore your saved defaults." }
     if (-not (Test-Path $script:BackupPath)) { return "[INFO] No saved defaults snapshot exists yet at $script:BackupPath." }
+    Write-AppLog "Restoring every original machine setting from $script:BackupPath..." $LogQueue
 
     $bak = Get-Content -Path $script:BackupPath -Raw | ConvertFrom-Json
     $nicName = $bak.NicName
@@ -727,56 +898,43 @@ function Invoke-RestoreSavedDefaultsAction {
         Restart-NetAdapter -Name $nicName -ErrorAction SilentlyContinue
         $null = Wait-NicUp -NicName $nicName
     }
-    return "[RESTORED] Every original machine setting saved on $($bak.SavedAt) has been restored cleanly."
+    $doneMsg = "[RESTORED] Every original machine setting saved on $($bak.SavedAt) has been restored cleanly."
+    Write-AppLog $doneMsg $LogQueue
+    return $doneMsg
 }
 
 #endregion
 
-#region --- WinJitterLab v3.0 Tactical Telemetry Dashboard & Live Vector World Map ---
+#region --- WinJitterLab v4.0 Obsidian/Zinc Telemetry Dashboard, Regional Map & Live Auditor ---
 
 $script:WpfXaml = @"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="WinJitterLab v3.4 - Tactical CS2 &amp; FACEIT Telemetry, Regional Map &amp; Bufferbloat Lab"
-        Width="1120" Height="740" MinWidth="940" MinHeight="640"
+        Title="WinJitterLab v4.0 - CS2 &amp; FACEIT Bufferbloat Telemetry, Regional Map &amp; Live Network Auditor"
+        Width="1220" Height="800" MinWidth="1020" MinHeight="680"
         WindowStartupLocation="CenterScreen"
-        Foreground="#F8FAFC" FontFamily="Segoe UI">
-    <Window.Background>
-        <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-            <GradientStop Color="#050814" Offset="0.0"/>
-            <GradientStop Color="#0A1226" Offset="0.42"/>
-            <GradientStop Color="#111A36" Offset="0.78"/>
-            <GradientStop Color="#060A17" Offset="1.0"/>
-        </LinearGradientBrush>
-    </Window.Background>
+        Background="#09090B" Foreground="#F4F4F5" FontFamily="Segoe UI">
     <Window.Resources>
         <Style x:Key="Card" TargetType="Border">
-            <Setter Property="Background">
-                <Setter.Value>
-                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                        <GradientStop Color="#EB121C34" Offset="0.0"/>
-                        <GradientStop Color="#EB0B1223" Offset="1.0"/>
-                    </LinearGradientBrush>
-                </Setter.Value>
-            </Setter>
-            <Setter Property="BorderBrush" Value="#233457"/>
+            <Setter Property="Background" Value="#111114"/>
+            <Setter Property="BorderBrush" Value="#27272A"/>
             <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="CornerRadius" Value="13"/>
-            <Setter Property="Padding" Value="12"/>
+            <Setter Property="CornerRadius" Value="12"/>
+            <Setter Property="Padding" Value="13"/>
         </Style>
         <Style x:Key="SubCard" TargetType="Border">
-            <Setter Property="Background" Value="#CC091020"/>
-            <Setter Property="BorderBrush" Value="#1D2D4D"/>
+            <Setter Property="Background" Value="#0A0A0D"/>
+            <Setter Property="BorderBrush" Value="#27272A"/>
             <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="CornerRadius" Value="9"/>
+            <Setter Property="CornerRadius" Value="8"/>
             <Setter Property="Padding" Value="9,6"/>
         </Style>
         <Style x:Key="ActionBtn" TargetType="Button">
-            <Setter Property="Background" Value="#18233C"/>
-            <Setter Property="Foreground" Value="#E2E8F0"/>
-            <Setter Property="BorderBrush" Value="#32466C"/>
+            <Setter Property="Background" Value="#18181B"/>
+            <Setter Property="Foreground" Value="#F4F4F5"/>
+            <Setter Property="BorderBrush" Value="#3F3F46"/>
             <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="Padding" Value="14,8"/>
+            <Setter Property="Padding" Value="13,8"/>
             <Setter Property="FontSize" Value="12"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
             <Setter Property="Cursor" Value="Hand"/>
@@ -802,44 +960,25 @@ $script:WpfXaml = @"
             </Setter>
         </Style>
         <Style x:Key="PrimaryBtn" TargetType="Button" BasedOn="{StaticResource ActionBtn}">
-            <Setter Property="Background">
-                <Setter.Value>
-                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
-                        <GradientStop Color="#0284C7" Offset="0.0"/>
-                        <GradientStop Color="#2563EB" Offset="1.0"/>
-                    </LinearGradientBrush>
-                </Setter.Value>
-            </Setter>
-            <Setter Property="BorderBrush" Value="#38BDF8"/>
+            <Setter Property="Background" Value="#6366F1"/>
+            <Setter Property="BorderBrush" Value="#818CF8"/>
             <Setter Property="Foreground" Value="#FFFFFF"/>
         </Style>
         <Style x:Key="MonitorBtn" TargetType="Button" BasedOn="{StaticResource ActionBtn}">
-            <Setter Property="Background">
-                <Setter.Value>
-                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
-                        <GradientStop Color="#059669" Offset="0.0"/>
-                        <GradientStop Color="#0D9488" Offset="1.0"/>
-                    </LinearGradientBrush>
-                </Setter.Value>
-            </Setter>
+            <Setter Property="Background" Value="#059669"/>
             <Setter Property="BorderBrush" Value="#34D399"/>
-            <Setter Property="Foreground" Value="#ECFDF5"/>
+            <Setter Property="Foreground" Value="#FFFFFF"/>
         </Style>
         <Style x:Key="OptimizeBtn" TargetType="Button" BasedOn="{StaticResource ActionBtn}">
-            <Setter Property="Background">
-                <Setter.Value>
-                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
-                        <GradientStop Color="#4F46E5" Offset="0.0"/>
-                        <GradientStop Color="#7C3AED" Offset="1.0"/>
-                    </LinearGradientBrush>
-                </Setter.Value>
-            </Setter>
-            <Setter Property="BorderBrush" Value="#A78BFA"/>
+            <Setter Property="Background" Value="#6366F1"/>
+            <Setter Property="BorderBrush" Value="#818CF8"/>
             <Setter Property="Foreground" Value="#FFFFFF"/>
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="Padding" Value="16,8"/>
         </Style>
     </Window.Resources>
 
-    <Grid Margin="14">
+    <Grid Margin="16">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
@@ -848,255 +987,302 @@ $script:WpfXaml = @"
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <!-- ROW 0: Sleek Header + AIM Ratings + Bloat Grade -->
-        <Border Grid.Row="0" Style="{StaticResource Card}" Margin="0,0,0,10" Padding="14,10">
+        <!-- ROW 0: Clean Obsidian Header + Quality Pills + Net Audit Score + Bloat Grade -->
+        <Border Grid.Row="0" Style="{StaticResource Card}" Margin="0,0,0,11" Padding="16,12">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
 
                 <StackPanel Grid.Column="0" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <TextBlock Text="WinJitterLab" FontSize="20" FontWeight="Bold" Foreground="#38BDF8"/>
-                        <TextBlock Text=" v3.4" FontSize="12" Foreground="#64748B" VerticalAlignment="Bottom" Margin="4,0,10,2"/>
-                        <Border x:Name="AdminBadge" Background="#1E293B" CornerRadius="6" Padding="7,2" VerticalAlignment="Center">
-                            <TextBlock x:Name="AdminBadgeText" Text="CHECKING..." FontSize="10" FontWeight="Bold" Foreground="#94A3B8"/>
+                        <TextBlock Text="WinJitterLab" FontSize="21" FontWeight="Bold" Foreground="#F4F4F5"/>
+                        <TextBlock Text=" v4.0" FontSize="12" Foreground="#818CF8" FontWeight="SemiBold" VerticalAlignment="Bottom" Margin="5,0,10,3"/>
+                        <Border x:Name="AdminBadge" Background="#18181B" BorderBrush="#27272A" BorderThickness="1" CornerRadius="6" Padding="8,2" Margin="0,0,6,0" VerticalAlignment="Center">
+                            <TextBlock x:Name="AdminBadgeText" Text="CHECKING..." FontSize="10.5" FontWeight="Bold" Foreground="#A1A1AA"/>
+                        </Border>
+                        <Border Background="#18181B" BorderBrush="#27272A" BorderThickness="1" CornerRadius="6" Padding="8,2" VerticalAlignment="Center">
+                            <TextBlock Text="FACEIT | VAC | VANGUARD SAFE" FontSize="10" FontWeight="SemiBold" Foreground="#A1A1AA"/>
                         </Border>
                     </StackPanel>
-                    <WrapPanel Margin="0,5,0,0">
-                        <TextBlock Text="IP: " Foreground="#64748B" FontSize="11.5"/>
-                        <TextBlock x:Name="TxtPublicIp" Text="Detecting..." Foreground="#F8FAFC" FontWeight="SemiBold" FontSize="11.5" Margin="0,0,12,0"/>
-                        <TextBlock Text="ISP: " Foreground="#64748B" FontSize="11.5"/>
-                        <TextBlock x:Name="TxtIsp" Text="Detecting..." Foreground="#CBD5E1" FontSize="11.5" Margin="0,0,12,0"/>
-                        <TextBlock Text="Edge: " Foreground="#64748B" FontSize="11.5"/>
-                        <TextBlock x:Name="TxtEdge" Text="Detecting..." Foreground="#38BDF8" FontWeight="SemiBold" FontSize="11.5" Margin="0,0,12,0"/>
-                        <TextBlock Text="NIC: " Foreground="#64748B" FontSize="11.5"/>
-                        <TextBlock x:Name="TxtNic" Text="Detecting..." Foreground="#A78BFA" FontWeight="SemiBold" FontSize="11.5"/>
+                    <WrapPanel Margin="0,6,0,0">
+                        <TextBlock Text="IP: " Foreground="#71717A" FontSize="11.5"/>
+                        <TextBlock x:Name="TxtPublicIp" Text="Detecting..." Foreground="#F4F4F5" FontWeight="SemiBold" FontSize="11.5" Margin="0,0,14,0"/>
+                        <TextBlock Text="ISP: " Foreground="#71717A" FontSize="11.5"/>
+                        <TextBlock x:Name="TxtIsp" Text="Detecting..." Foreground="#D4D4D8" FontSize="11.5" Margin="0,0,14,0"/>
+                        <TextBlock Text="Edge: " Foreground="#71717A" FontSize="11.5"/>
+                        <TextBlock x:Name="TxtEdge" Text="Detecting..." Foreground="#38BDF8" FontWeight="SemiBold" FontSize="11.5" Margin="0,0,14,0"/>
+                        <TextBlock Text="NIC: " Foreground="#71717A" FontSize="11.5"/>
+                        <TextBlock x:Name="TxtNic" Text="Detecting..." Foreground="#818CF8" FontWeight="SemiBold" FontSize="11.5"/>
                     </WrapPanel>
                 </StackPanel>
 
-                <!-- Cloudflare AIM Quality Pills -->
-                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,10,0">
-                    <Border x:Name="AimGameBox" Background="#0D1528" BorderBrush="#243454" BorderThickness="1" CornerRadius="8" Padding="9,4" Margin="0,0,5,0">
+                <!-- Quality Pills -->
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,8,0">
+                    <Border x:Name="AimGameBox" Background="#0A0A0D" BorderBrush="#27272A" BorderThickness="1" CornerRadius="8" Padding="9,4" Margin="0,0,5,0">
                         <StackPanel HorizontalAlignment="Center">
-                            <TextBlock Text="CS2 GAMING" FontSize="8" FontWeight="Bold" Foreground="#94A3B8" HorizontalAlignment="Center"/>
-                            <TextBlock x:Name="TxtAimGame" Text="--" FontSize="12.5" FontWeight="Bold" Foreground="#64748B" HorizontalAlignment="Center"/>
+                            <TextBlock Text="CS2 GAMING" FontSize="8" FontWeight="Bold" Foreground="#71717A" HorizontalAlignment="Center"/>
+                            <TextBlock x:Name="TxtAimGame" Text="--" FontSize="12" FontWeight="Bold" Foreground="#71717A" HorizontalAlignment="Center"/>
                         </StackPanel>
                     </Border>
-                    <Border x:Name="AimStreamBox" Background="#0D1528" BorderBrush="#243454" BorderThickness="1" CornerRadius="8" Padding="9,4" Margin="0,0,5,0">
+                    <Border x:Name="AimStreamBox" Background="#0A0A0D" BorderBrush="#27272A" BorderThickness="1" CornerRadius="8" Padding="9,4" Margin="0,0,5,0">
                         <StackPanel HorizontalAlignment="Center">
-                            <TextBlock Text="STREAMING" FontSize="8" FontWeight="Bold" Foreground="#94A3B8" HorizontalAlignment="Center"/>
-                            <TextBlock x:Name="TxtAimStream" Text="--" FontSize="12.5" FontWeight="Bold" Foreground="#64748B" HorizontalAlignment="Center"/>
+                            <TextBlock Text="STREAMING" FontSize="8" FontWeight="Bold" Foreground="#71717A" HorizontalAlignment="Center"/>
+                            <TextBlock x:Name="TxtAimStream" Text="--" FontSize="12" FontWeight="Bold" Foreground="#71717A" HorizontalAlignment="Center"/>
                         </StackPanel>
                     </Border>
-                    <Border x:Name="AimRtcBox" Background="#0D1528" BorderBrush="#243454" BorderThickness="1" CornerRadius="8" Padding="9,4">
+                    <Border x:Name="AimRtcBox" Background="#0A0A0D" BorderBrush="#27272A" BorderThickness="1" CornerRadius="8" Padding="9,4">
                         <StackPanel HorizontalAlignment="Center">
-                            <TextBlock Text="VOICE / RTC" FontSize="8" FontWeight="Bold" Foreground="#94A3B8" HorizontalAlignment="Center"/>
-                            <TextBlock x:Name="TxtAimRtc" Text="--" FontSize="12.5" FontWeight="Bold" Foreground="#64748B" HorizontalAlignment="Center"/>
+                            <TextBlock Text="VOICE / RTC" FontSize="8" FontWeight="Bold" Foreground="#71717A" HorizontalAlignment="Center"/>
+                            <TextBlock x:Name="TxtAimRtc" Text="--" FontSize="12" FontWeight="Bold" Foreground="#71717A" HorizontalAlignment="Center"/>
                         </StackPanel>
                     </Border>
                 </StackPanel>
 
-                <!-- Bufferbloat Grade Badge -->
-                <Border Grid.Column="2" x:Name="GradeBox" Background="#091020" BorderBrush="#334155" BorderThickness="1.5"
-                        CornerRadius="10" Padding="13,4" MinWidth="88" VerticalAlignment="Center">
+                <!-- Clickable Live Network Audit Score Badge (WinCS2Lab Style) -->
+                <Border Grid.Column="2" x:Name="AuditBox" Background="#0A0A0D" BorderBrush="#27272A" BorderThickness="1.5"
+                        CornerRadius="10" Padding="12,4" MinWidth="92" Margin="0,0,7,0" VerticalAlignment="Center" Cursor="Hand"
+                        ToolTip="Click to view Live 9-Point Network Audit">
                     <StackPanel HorizontalAlignment="Center">
-                        <TextBlock Text="BLOAT GRADE" FontSize="8.5" FontWeight="Bold" Foreground="#94A3B8" HorizontalAlignment="Center"/>
-                        <TextBlock x:Name="TxtGrade" Text="--" FontSize="25" FontWeight="ExtraBold" Foreground="#64748B" HorizontalAlignment="Center" Margin="0,-2,0,-2"/>
+                        <TextBlock Text="NET AUDIT" FontSize="8.5" FontWeight="Bold" Foreground="#71717A" HorizontalAlignment="Center"/>
+                        <TextBlock x:Name="TxtAuditScore" Text="--%" FontSize="22" FontWeight="ExtraBold" Foreground="#818CF8" HorizontalAlignment="Center" Margin="0,-2,0,-2"/>
+                    </StackPanel>
+                </Border>
+
+                <!-- Bufferbloat Grade Badge -->
+                <Border Grid.Column="3" x:Name="GradeBox" Background="#0A0A0D" BorderBrush="#27272A" BorderThickness="1.5"
+                        CornerRadius="10" Padding="12,4" MinWidth="88" VerticalAlignment="Center">
+                    <StackPanel HorizontalAlignment="Center">
+                        <TextBlock Text="BLOAT GRADE" FontSize="8.5" FontWeight="Bold" Foreground="#71717A" HorizontalAlignment="Center"/>
+                        <TextBlock x:Name="TxtGrade" Text="--" FontSize="22" FontWeight="ExtraBold" Foreground="#71717A" HorizontalAlignment="Center" Margin="0,-2,0,-2"/>
                     </StackPanel>
                 </Border>
             </Grid>
         </Border>
 
         <!-- ROW 1: 4 Hero Live Metric Cards (Ping & Jitter LEFT | Download & Upload RIGHT) -->
-        <Grid Grid.Row="1" Margin="0,0,0,10">
+        <Grid Grid.Row="1" Margin="0,0,0,11">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="9"/>
+                <ColumnDefinition Width="10"/>
                 <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="9"/>
+                <ColumnDefinition Width="10"/>
                 <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="9"/>
+                <ColumnDefinition Width="10"/>
                 <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
 
-            <Border Grid.Column="0" Style="{StaticResource Card}" Padding="11">
+            <Border Grid.Column="0" Style="{StaticResource Card}" Padding="12">
                 <StackPanel>
-                    <TextBlock Text="LIVE PING &amp; JITTER" FontSize="9.5" FontWeight="Bold" Foreground="#94A3B8"/>
-                    <StackPanel Orientation="Horizontal" Margin="0,2,0,1">
-                        <TextBlock x:Name="TxtLivePing" Text="--" FontSize="26" FontWeight="Bold" Foreground="#10B981" FontFamily="Consolas"/>
-                        <TextBlock Text=" ms" FontSize="11.5" Foreground="#64748B" VerticalAlignment="Bottom" Margin="2,0,0,5"/>
+                    <TextBlock Text="LIVE PING &amp; JITTER" FontSize="9.5" FontWeight="Bold" Foreground="#71717A"/>
+                    <StackPanel Orientation="Horizontal" Margin="0,3,0,1">
+                        <TextBlock x:Name="TxtLivePing" Text="--" FontSize="26" FontWeight="Bold" Foreground="#34D399" FontFamily="Consolas"/>
+                        <TextBlock Text=" ms" FontSize="11.5" Foreground="#71717A" VerticalAlignment="Bottom" Margin="2,0,0,5"/>
                     </StackPanel>
                     <TextBlock x:Name="TxtLiveJitter" Text="Jitter: -- ms  |  RFC: -- ms" FontSize="11" Foreground="#FB923C" FontWeight="SemiBold"/>
-                    <TextBlock x:Name="TxtPingRange" Text="Unloaded Min/Med/P95: --" FontSize="10.5" Foreground="#94A3B8" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock x:Name="TxtPingRange" Text="Unloaded Min/Med/P95: --" FontSize="10.5" Foreground="#A1A1AA" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
                 </StackPanel>
             </Border>
 
-            <Border Grid.Column="2" Style="{StaticResource Card}" Padding="11">
+            <Border Grid.Column="2" Style="{StaticResource Card}" Padding="12">
                 <StackPanel>
-                    <TextBlock Text="PACKET LOSS &amp; STATUS" FontSize="9.5" FontWeight="Bold" Foreground="#94A3B8"/>
-                    <StackPanel Orientation="Horizontal" Margin="0,2,0,1">
-                        <TextBlock x:Name="TxtLossPct" Text="0.0%" FontSize="26" FontWeight="Bold" Foreground="#10B981" FontFamily="Consolas"/>
-                        <TextBlock x:Name="TxtLossCounts" Text="  (0 / 0)" FontSize="11" Foreground="#64748B" VerticalAlignment="Bottom" Margin="2,0,0,5"/>
+                    <TextBlock Text="PACKET LOSS &amp; STATUS" FontSize="9.5" FontWeight="Bold" Foreground="#71717A"/>
+                    <StackPanel Orientation="Horizontal" Margin="0,3,0,1">
+                        <TextBlock x:Name="TxtLossPct" Text="0.0%" FontSize="26" FontWeight="Bold" Foreground="#34D399" FontFamily="Consolas"/>
+                        <TextBlock x:Name="TxtLossCounts" Text="  (0 / 0)" FontSize="11" Foreground="#71717A" VerticalAlignment="Bottom" Margin="2,0,0,5"/>
                     </StackPanel>
                     <TextBlock x:Name="TxtPhase" Text="IDLE - Ready to test" FontSize="11" Foreground="#38BDF8" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-                    <TextBlock x:Name="TxtTargetLabel" Text="Target: Scanning closest..." FontSize="10.5" Foreground="#94A3B8" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock x:Name="TxtTargetLabel" Text="Target: Scanning closest..." FontSize="10.5" Foreground="#A1A1AA" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
                 </StackPanel>
             </Border>
 
-            <Border Grid.Column="4" Style="{StaticResource Card}" Padding="11">
+            <Border Grid.Column="4" Style="{StaticResource Card}" Padding="12">
                 <StackPanel>
-                    <TextBlock Text="DOWNLOAD SPEED" FontSize="9.5" FontWeight="Bold" Foreground="#94A3B8"/>
-                    <StackPanel Orientation="Horizontal" Margin="0,2,0,3">
+                    <TextBlock Text="DOWNLOAD SPEED" FontSize="9.5" FontWeight="Bold" Foreground="#71717A"/>
+                    <StackPanel Orientation="Horizontal" Margin="0,3,0,4">
                         <TextBlock x:Name="TxtDlMbps" Text="0.0" FontSize="26" FontWeight="Bold" Foreground="#38BDF8" FontFamily="Consolas"/>
-                        <TextBlock Text=" Mbps" FontSize="11.5" Foreground="#64748B" VerticalAlignment="Bottom" Margin="2,0,0,5"/>
+                        <TextBlock Text=" Mbps" FontSize="11.5" Foreground="#71717A" VerticalAlignment="Bottom" Margin="2,0,0,5"/>
                     </StackPanel>
-                    <ProgressBar x:Name="BarDl" Height="5" Minimum="0" Maximum="1200" Value="0" Background="#1E293B" Foreground="#38BDF8" BorderThickness="0"/>
-                    <TextBlock x:Name="TxtDlBloat" Text="DL Active: --" FontSize="10.5" Foreground="#94A3B8" Margin="0,4,0,0" TextTrimming="CharacterEllipsis"/>
+                    <ProgressBar x:Name="BarDl" Height="5" Minimum="0" Maximum="1200" Value="0" Background="#18181B" Foreground="#38BDF8" BorderThickness="0"/>
+                    <TextBlock x:Name="TxtDlBloat" Text="DL Active: --" FontSize="10.5" Foreground="#A1A1AA" Margin="0,4,0,0" TextTrimming="CharacterEllipsis"/>
                 </StackPanel>
             </Border>
 
-            <Border Grid.Column="6" Style="{StaticResource Card}" Padding="11">
+            <Border Grid.Column="6" Style="{StaticResource Card}" Padding="12">
                 <StackPanel>
-                    <TextBlock Text="UPLOAD SPEED" FontSize="9.5" FontWeight="Bold" Foreground="#94A3B8"/>
-                    <StackPanel Orientation="Horizontal" Margin="0,2,0,3">
-                        <TextBlock x:Name="TxtUlMbps" Text="0.0" FontSize="26" FontWeight="Bold" Foreground="#A78BFA" FontFamily="Consolas"/>
-                        <TextBlock Text=" Mbps" FontSize="11.5" Foreground="#64748B" VerticalAlignment="Bottom" Margin="2,0,0,5"/>
+                    <TextBlock Text="UPLOAD SPEED" FontSize="9.5" FontWeight="Bold" Foreground="#71717A"/>
+                    <StackPanel Orientation="Horizontal" Margin="0,3,0,4">
+                        <TextBlock x:Name="TxtUlMbps" Text="0.0" FontSize="26" FontWeight="Bold" Foreground="#818CF8" FontFamily="Consolas"/>
+                        <TextBlock Text=" Mbps" FontSize="11.5" Foreground="#71717A" VerticalAlignment="Bottom" Margin="2,0,0,5"/>
                     </StackPanel>
-                    <ProgressBar x:Name="BarUl" Height="5" Minimum="0" Maximum="1200" Value="0" Background="#1E293B" Foreground="#A78BFA" BorderThickness="0"/>
-                    <TextBlock x:Name="TxtUlBloat" Text="UL Active: --" FontSize="10.5" Foreground="#94A3B8" Margin="0,4,0,0" TextTrimming="CharacterEllipsis"/>
+                    <ProgressBar x:Name="BarUl" Height="5" Minimum="0" Maximum="1200" Value="0" Background="#18181B" Foreground="#818CF8" BorderThickness="0"/>
+                    <TextBlock x:Name="TxtUlBloat" Text="UL Active: --" FontSize="10.5" Foreground="#A1A1AA" Margin="0,4,0,0" TextTrimming="CharacterEllipsis"/>
                 </StackPanel>
             </Border>
         </Grid>
 
-        <!-- ROW 2: Main 2-Column Command Center (Left: 60Hz Graph + Percentile Strip | Right: Live World Map + Servers) -->
-        <Grid Grid.Row="2" Margin="0,0,0,10">
+        <!-- ROW 2: Main 2-Column Command Center (Left: Telemetry / Live Auditor Tabs | Right: Regional Map + FACEIT/Valve Servers) -->
+        <Grid Grid.Row="2" Margin="0,0,0,11">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="1.48*"/>
-                <ColumnDefinition Width="10"/>
+                <ColumnDefinition Width="1.52*"/>
+                <ColumnDefinition Width="11"/>
                 <ColumnDefinition Width="1*"/>
             </Grid.ColumnDefinitions>
 
-            <!-- LEFT: 3-Phase Stepper + 60Hz Dual-Line Graph + Percentile Distribution + Hop Strip -->
-            <Border Grid.Column="0" Style="{StaticResource Card}" Padding="12">
+            <!-- LEFT CARD: Clean 2-View Command Panel (Telemetry & Speedtest | Live Network Audit) -->
+            <Border Grid.Column="0" Style="{StaticResource Card}" Padding="13">
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="Auto"/>
                         <RowDefinition Height="*"/>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
 
-                    <!-- 3-Phase Stepper -->
-                    <Grid Grid.Row="0" Margin="0,0,0,7">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="7"/>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="7"/>
-                            <ColumnDefinition Width="*"/>
-                        </Grid.ColumnDefinitions>
-                        <Border x:Name="Step1Box" Grid.Column="0" Style="{StaticResource SubCard}">
-                            <StackPanel>
-                                <TextBlock Text="1. UNLOADED" FontSize="9" FontWeight="Bold" Foreground="#10B981"/>
-                                <TextBlock x:Name="TxtStep1" Text="Waiting..." FontSize="11.5" FontWeight="SemiBold" Foreground="#E2E8F0" FontFamily="Consolas" Margin="0,1,0,0"/>
-                            </StackPanel>
-                        </Border>
-                        <Border x:Name="Step2Box" Grid.Column="2" Style="{StaticResource SubCard}">
-                            <StackPanel>
-                                <TextBlock Text="2. DOWNLOAD LOAD" FontSize="9" FontWeight="Bold" Foreground="#38BDF8"/>
-                                <TextBlock x:Name="TxtStep2" Text="Waiting..." FontSize="11.5" FontWeight="SemiBold" Foreground="#E2E8F0" FontFamily="Consolas" Margin="0,1,0,0"/>
-                            </StackPanel>
-                        </Border>
-                        <Border x:Name="Step3Box" Grid.Column="4" Style="{StaticResource SubCard}">
-                            <StackPanel>
-                                <TextBlock Text="3. UPLOAD LOAD" FontSize="9" FontWeight="Bold" Foreground="#A78BFA"/>
-                                <TextBlock x:Name="TxtStep3" Text="Waiting..." FontSize="11.5" FontWeight="SemiBold" Foreground="#E2E8F0" FontFamily="Consolas" Margin="0,1,0,0"/>
-                            </StackPanel>
-                        </Border>
-                    </Grid>
-
-                    <!-- Graph Header -->
-                    <DockPanel Grid.Row="1" Margin="0,0,0,5">
-                        <TextBlock Text="60Hz INTERPOLATED PING &amp; JITTER WAVEFORM (5Hz CLEAN ICMP)" FontSize="10" FontWeight="Bold" Foreground="#94A3B8" VerticalAlignment="Center"/>
-                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                            <Rectangle Width="11" Height="2.5" Fill="#38BDF8" RadiusX="1" RadiusY="1" VerticalAlignment="Center" Margin="0,0,4,0"/>
-                            <TextBlock Text="Ping" FontSize="10.5" Foreground="#CBD5E1" Margin="0,0,10,0"/>
-                            <Rectangle Width="11" Height="2.5" Fill="#FB923C" RadiusX="1" RadiusY="1" VerticalAlignment="Center" Margin="0,0,4,0"/>
-                            <TextBlock Text="Jitter" FontSize="10.5" Foreground="#CBD5E1" Margin="0,0,10,0"/>
-                            <TextBlock x:Name="TxtChartScale" Text="0-20ms" FontSize="10.5" Foreground="#64748B" FontFamily="Consolas"/>
+                    <!-- Clean Tab Switcher Bar -->
+                    <DockPanel Grid.Row="0" Margin="0,0,0,9">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button x:Name="BtnTabTelemetry" Content="Live Telemetry &amp; Speedtest" Style="{StaticResource ActionBtn}" Padding="11,5" FontSize="11" Margin="0,0,6,0" Background="#1E1B4B" BorderBrush="#6366F1"/>
+                            <Button x:Name="BtnTabAudit" Content="Live Network Audit (--%)" Style="{StaticResource ActionBtn}" Padding="11,5" FontSize="11"/>
                         </StackPanel>
+                        <Button x:Name="BtnRescanAudit" Content="Rescan Audit" Style="{StaticResource ActionBtn}" Padding="9,4" FontSize="10.5" HorizontalAlignment="Right" Visibility="Collapsed"/>
                     </DockPanel>
 
-                    <!-- 60Hz Telemetry Canvas -->
-                    <Border Grid.Row="2" BorderBrush="#1E3050" BorderThickness="1" CornerRadius="9" ClipToBounds="True">
-                        <Border.Background>
-                            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                                <GradientStop Color="#060C1A" Offset="0.0"/>
-                                <GradientStop Color="#0B142A" Offset="1.0"/>
-                            </LinearGradientBrush>
-                        </Border.Background>
-                        <Canvas x:Name="ChartCanvas" Background="Transparent" MinHeight="90"/>
-                    </Border>
+                    <!-- VIEW A: 60Hz Telemetry & 3-Phase Bufferbloat Test -->
+                    <Grid x:Name="PanelTelemetry" Grid.Row="1">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
 
-                    <!-- Latency Percentile Whisker Strip (Unloaded / DL / UL Min-Med-P95) -->
-                    <Border Grid.Row="3" Style="{StaticResource SubCard}" Margin="0,7,0,6" Padding="10,6">
-                        <Grid>
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="Auto"/>
-                                <RowDefinition Height="Auto"/>
-                            </Grid.RowDefinitions>
-                            <DockPanel Grid.Row="0" Margin="0,0,0,4">
-                                <TextBlock Text="LATENCY SPREAD DISTRIBUTION (MIN / MED / P95)" FontSize="9" FontWeight="Bold" Foreground="#94A3B8"/>
-                                <TextBlock x:Name="TxtDistLegend" Text="Run Full Test to populate distribution" FontSize="9.5" Foreground="#64748B" HorizontalAlignment="Right" FontFamily="Consolas"/>
-                            </DockPanel>
-                            <Canvas Grid.Row="1" x:Name="DistCanvas" Height="52" Background="Transparent"/>
+                        <!-- 3-Phase Stepper -->
+                        <Grid Grid.Row="0" Margin="0,0,0,7">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="7"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="7"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Border x:Name="Step1Box" Grid.Column="0" Style="{StaticResource SubCard}">
+                                <StackPanel>
+                                    <TextBlock Text="1. UNLOADED" FontSize="9" FontWeight="Bold" Foreground="#34D399"/>
+                                    <TextBlock x:Name="TxtStep1" Text="Waiting..." FontSize="11.5" FontWeight="SemiBold" Foreground="#F4F4F5" FontFamily="Consolas" Margin="0,1,0,0"/>
+                                </StackPanel>
+                            </Border>
+                            <Border x:Name="Step2Box" Grid.Column="2" Style="{StaticResource SubCard}">
+                                <StackPanel>
+                                    <TextBlock Text="2. DOWNLOAD LOAD" FontSize="9" FontWeight="Bold" Foreground="#38BDF8"/>
+                                    <TextBlock x:Name="TxtStep2" Text="Waiting..." FontSize="11.5" FontWeight="SemiBold" Foreground="#F4F4F5" FontFamily="Consolas" Margin="0,1,0,0"/>
+                                </StackPanel>
+                            </Border>
+                            <Border x:Name="Step3Box" Grid.Column="4" Style="{StaticResource SubCard}">
+                                <StackPanel>
+                                    <TextBlock Text="3. UPLOAD LOAD" FontSize="9" FontWeight="Bold" Foreground="#818CF8"/>
+                                    <TextBlock x:Name="TxtStep3" Text="Waiting..." FontSize="11.5" FontWeight="SemiBold" Foreground="#F4F4F5" FontFamily="Consolas" Margin="0,1,0,0"/>
+                                </StackPanel>
+                            </Border>
                         </Grid>
-                    </Border>
 
-                    <!-- Hop-by-Hop Breakdown -->
-                    <Grid Grid.Row="4" Margin="0,0,0,6">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="7"/>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="7"/>
-                            <ColumnDefinition Width="*"/>
-                        </Grid.ColumnDefinitions>
-                        <Border Grid.Column="0" Style="{StaticResource SubCard}">
-                            <StackPanel>
-                                <TextBlock x:Name="LblHop1" Text="ROUTER LAN" FontSize="8.5" FontWeight="Bold" Foreground="#64748B"/>
-                                <TextBlock x:Name="TxtHop1" Text="-- ms" FontSize="12" FontWeight="SemiBold" Foreground="#E2E8F0" FontFamily="Consolas"/>
+                        <!-- Graph Header -->
+                        <DockPanel Grid.Row="1" Margin="0,0,0,5">
+                            <TextBlock Text="60Hz INTERPOLATED PING &amp; JITTER WAVEFORM (5Hz CLEAN ICMP)" FontSize="9.5" FontWeight="Bold" Foreground="#71717A" VerticalAlignment="Center"/>
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                <Rectangle Width="11" Height="2.5" Fill="#38BDF8" RadiusX="1" RadiusY="1" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                <TextBlock Text="Ping" FontSize="10.5" Foreground="#D4D4D8" Margin="0,0,10,0"/>
+                                <Rectangle Width="11" Height="2.5" Fill="#FB923C" RadiusX="1" RadiusY="1" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                <TextBlock Text="Jitter" FontSize="10.5" Foreground="#D4D4D8" Margin="0,0,10,0"/>
+                                <TextBlock x:Name="TxtChartScale" Text="0-20ms" FontSize="10.5" Foreground="#71717A" FontFamily="Consolas"/>
                             </StackPanel>
+                        </DockPanel>
+
+                        <!-- 60Hz Telemetry Canvas -->
+                        <Border Grid.Row="2" Background="#0A0A0D" BorderBrush="#27272A" BorderThickness="1" CornerRadius="8" ClipToBounds="True">
+                            <Canvas x:Name="ChartCanvas" Background="Transparent" MinHeight="90"/>
                         </Border>
-                        <Border Grid.Column="2" Style="{StaticResource SubCard}">
-                            <StackPanel>
-                                <TextBlock x:Name="LblHop2" Text="ISP HOP 2" FontSize="8.5" FontWeight="Bold" Foreground="#64748B"/>
-                                <TextBlock x:Name="TxtHop2" Text="-- ms" FontSize="12" FontWeight="SemiBold" Foreground="#E2E8F0" FontFamily="Consolas"/>
-                            </StackPanel>
+
+                        <!-- Latency Percentile Whisker Strip -->
+                        <Border Grid.Row="3" Style="{StaticResource SubCard}" Margin="0,7,0,6" Padding="10,6">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+                                <DockPanel Grid.Row="0" Margin="0,0,0,4">
+                                    <TextBlock Text="LATENCY SPREAD DISTRIBUTION (MIN / MED / P95)" FontSize="9" FontWeight="Bold" Foreground="#71717A"/>
+                                    <TextBlock x:Name="TxtDistLegend" Text="Run Full Test to populate distribution" FontSize="9.5" Foreground="#71717A" HorizontalAlignment="Right" FontFamily="Consolas"/>
+                                </DockPanel>
+                                <Canvas Grid.Row="1" x:Name="DistCanvas" Height="50" Background="Transparent"/>
+                            </Grid>
                         </Border>
-                        <Border Grid.Column="4" Style="{StaticResource SubCard}">
-                            <StackPanel>
-                                <TextBlock x:Name="LblHop3" Text="CLOSEST TARGET" FontSize="8.5" FontWeight="Bold" Foreground="#64748B"/>
-                                <TextBlock x:Name="TxtHop3" Text="-- ms" FontSize="12" FontWeight="SemiBold" Foreground="#38BDF8" FontFamily="Consolas"/>
-                            </StackPanel>
+
+                        <!-- Hop-by-Hop Breakdown -->
+                        <Grid Grid.Row="4" Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="7"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="7"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Border Grid.Column="0" Style="{StaticResource SubCard}">
+                                <StackPanel>
+                                    <TextBlock x:Name="LblHop1" Text="ROUTER LAN" FontSize="8.5" FontWeight="Bold" Foreground="#71717A"/>
+                                    <TextBlock x:Name="TxtHop1" Text="-- ms" FontSize="12" FontWeight="SemiBold" Foreground="#F4F4F5" FontFamily="Consolas"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Grid.Column="2" Style="{StaticResource SubCard}">
+                                <StackPanel>
+                                    <TextBlock x:Name="LblHop2" Text="ISP HOP 2" FontSize="8.5" FontWeight="Bold" Foreground="#71717A"/>
+                                    <TextBlock x:Name="TxtHop2" Text="-- ms" FontSize="12" FontWeight="SemiBold" Foreground="#F4F4F5" FontFamily="Consolas"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Grid.Column="4" Style="{StaticResource SubCard}">
+                                <StackPanel>
+                                    <TextBlock x:Name="LblHop3" Text="CLOSEST TARGET" FontSize="8.5" FontWeight="Bold" Foreground="#71717A"/>
+                                    <TextBlock x:Name="TxtHop3" Text="-- ms" FontSize="12" FontWeight="SemiBold" Foreground="#38BDF8" FontFamily="Consolas"/>
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+
+                        <!-- Verdict Box -->
+                        <Border Grid.Row="5" Background="#0A0A0D" BorderBrush="#27272A" BorderThickness="1" CornerRadius="8" Padding="9,6">
+                            <TextBlock x:Name="TxtVerdict" Text="Click 'Start Full Test' to run 1. Unloaded -> 2. Download Load -> 3. Upload Load with live route telemetry."
+                                       FontSize="11.5" Foreground="#D4D4D8" TextWrapping="Wrap"/>
                         </Border>
                     </Grid>
 
-                    <!-- Verdict Box -->
-                    <Border Grid.Row="5" Background="#0D162B" BorderBrush="#233C66" BorderThickness="1" CornerRadius="8" Padding="9,6">
-                        <TextBlock x:Name="TxtVerdict" Text="Click 'Start Full Test' to run 1. Unloaded -> 2. Download Load -> 3. Upload Load with live route telemetry."
-                                   FontSize="11.5" Foreground="#CBD5E1" TextWrapping="Wrap"/>
-                    </Border>
+                    <!-- VIEW B: WinCS2Lab-Style Live Network Audit Checklist + Live Execution Log -->
+                    <Grid x:Name="PanelAudit" Grid.Row="1" Visibility="Collapsed">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="1.3*"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="0.85*"/>
+                        </Grid.RowDefinitions>
+
+                        <TextBlock Grid.Row="0" Text="WINDOWS 11 CS2 NETWORK &amp; BUFFERBLOAT AUDIT (LIVE)" FontSize="10" FontWeight="Bold" Foreground="#71717A" Margin="0,0,0,7"/>
+
+                        <ListBox x:Name="LstAudit" Grid.Row="1" Background="#0A0A0D" BorderBrush="#27272A" BorderThickness="1"
+                                 Foreground="#E4E4E7" FontFamily="Consolas" FontSize="11.3" Padding="6"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"/>
+
+                        <TextBlock Grid.Row="2" Text="LIVE OPTIMIZER &amp; RESTORE LOG" FontSize="10" FontWeight="Bold" Foreground="#71717A" Margin="0,9,0,6"/>
+
+                        <TextBox x:Name="TxtLog" Grid.Row="3" Background="#0A0A0D" BorderBrush="#27272A" BorderThickness="1"
+                                 Foreground="#A1A1AA" FontFamily="Consolas" FontSize="11" Padding="8"
+                                 IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" AcceptsReturn="True"/>
+                    </Grid>
                 </Grid>
             </Border>
 
-            <!-- RIGHT: Tactical Live World Map + Auto-Ranked Closest Servers -->
-            <Border Grid.Column="2" Style="{StaticResource Card}" Padding="11">
+            <!-- RIGHT CARD: Auto-Zoom Regional Map + 22 FACEIT & Valve CS2 Relays -->
+            <Border Grid.Column="2" Style="{StaticResource Card}" Padding="12">
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
@@ -1107,35 +1293,29 @@ $script:WpfXaml = @"
                     </Grid.RowDefinitions>
 
                     <!-- Map Header -->
-                    <DockPanel Grid.Row="0" Margin="0,0,0,5">
-                        <TextBlock Text="REGIONAL ROUTE MAP" FontSize="10" FontWeight="Bold" Foreground="#94A3B8" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                        <Button x:Name="BtnMapZoom" Content="World" Style="{StaticResource ActionBtn}" Padding="7,2" FontSize="9.5" DockPanel.Dock="Right" Margin="6,0,0,0" ToolTip="Toggle zoomed Regional view vs Full World map"/>
+                    <DockPanel Grid.Row="0" Margin="0,0,0,6">
+                        <TextBlock Text="REGIONAL ROUTE MAP" FontSize="10" FontWeight="Bold" Foreground="#71717A" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                        <Button x:Name="BtnMapZoom" Content="World" Style="{StaticResource ActionBtn}" Padding="8,2" FontSize="9.5" DockPanel.Dock="Right" Margin="6,0,0,0" ToolTip="Toggle zoomed Regional view vs Full World map"/>
                         <TextBlock x:Name="TxtMapHud" Text="Locating..." FontSize="9.5" Foreground="#38BDF8" FontFamily="Consolas" HorizontalAlignment="Right" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                     </DockPanel>
 
-                    <!-- Vector World Map Canvas -->
-                    <Border Grid.Row="1" BorderBrush="#1E3052" BorderThickness="1" CornerRadius="9" ClipToBounds="True" Margin="0,0,0,9">
-                        <Border.Background>
-                            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                                <GradientStop Color="#060B19" Offset="0.0"/>
-                                <GradientStop Color="#0A1429" Offset="1.0"/>
-                            </LinearGradientBrush>
-                        </Border.Background>
+                    <!-- Vector Map Well -->
+                    <Border Grid.Row="1" Background="#0A0A0D" BorderBrush="#27272A" BorderThickness="1" CornerRadius="8" ClipToBounds="True" Margin="0,0,0,9">
                         <Canvas x:Name="MapCanvas" Background="Transparent"/>
                     </Border>
 
-                    <!-- Server List Header + Filter Pills -->
-                    <DockPanel Grid.Row="2" Margin="0,0,0,6">
+                    <!-- Server Filter Pills + Rescan -->
+                    <DockPanel Grid.Row="2" Margin="0,0,0,7">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <Button x:Name="BtnFiltAll"    Content="All"    Style="{StaticResource ActionBtn}" Padding="7,2" FontSize="10" Margin="0,0,4,0" Background="#164E63" BorderBrush="#38BDF8"/>
-                            <Button x:Name="BtnFiltFaceit" Content="FACEIT" Style="{StaticResource ActionBtn}" Padding="7,2" FontSize="10" Margin="0,0,4,0" Foreground="#FB923C"/>
-                            <Button x:Name="BtnFiltValve"  Content="Valve"  Style="{StaticResource ActionBtn}" Padding="7,2" FontSize="10" Foreground="#38BDF8"/>
+                            <Button x:Name="BtnFiltAll"    Content="All"    Style="{StaticResource ActionBtn}" Padding="8,3" FontSize="10" Margin="0,0,4,0" Background="#1E1B4B" BorderBrush="#6366F1"/>
+                            <Button x:Name="BtnFiltFaceit" Content="FACEIT" Style="{StaticResource ActionBtn}" Padding="8,3" FontSize="10" Margin="0,0,4,0" Foreground="#FB923C"/>
+                            <Button x:Name="BtnFiltValve"  Content="Valve"  Style="{StaticResource ActionBtn}" Padding="8,3" FontSize="10" Foreground="#38BDF8"/>
                         </StackPanel>
-                        <Button x:Name="BtnScanServers" Content="Rescan" Style="{StaticResource ActionBtn}" Padding="8,2" FontSize="10" HorizontalAlignment="Right"/>
+                        <Button x:Name="BtnScanServers" Content="Rescan" Style="{StaticResource ActionBtn}" Padding="8,3" FontSize="10" HorizontalAlignment="Right"/>
                     </DockPanel>
 
-                    <ListBox x:Name="LstServers" Grid.Row="3" Background="#070D1B" BorderBrush="#1E2F4E" BorderThickness="1"
-                             Foreground="#E2E8F0" FontFamily="Consolas" FontSize="11.5" Padding="3"
+                    <ListBox x:Name="LstServers" Grid.Row="3" Background="#0A0A0D" BorderBrush="#27272A" BorderThickness="1"
+                             Foreground="#E4E4E7" FontFamily="Consolas" FontSize="11.5" Padding="3"
                              ScrollViewer.HorizontalScrollBarVisibility="Disabled">
                         <ListBox.ItemContainerStyle>
                             <Style TargetType="ListBoxItem">
@@ -1144,7 +1324,7 @@ $script:WpfXaml = @"
                                 <Setter Property="Cursor" Value="Hand"/>
                                 <Style.Triggers>
                                     <Trigger Property="IsSelected" Value="True">
-                                        <Setter Property="Background" Value="#164E63"/>
+                                        <Setter Property="Background" Value="#1E1B4B"/>
                                         <Setter Property="Foreground" Value="#FFFFFF"/>
                                     </Trigger>
                                 </Style.Triggers>
@@ -1158,33 +1338,131 @@ $script:WpfXaml = @"
                             <ColumnDefinition Width="6"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <TextBox x:Name="TxtCustomIp" Grid.Column="0" Background="#070D1B" Foreground="#F8FAFC"
-                                 BorderBrush="#334155" BorderThickness="1" Padding="7,5" FontSize="11.5"
+                        <TextBox x:Name="TxtCustomIp" Grid.Column="0" Background="#0A0A0D" Foreground="#F4F4F5"
+                                 BorderBrush="#27272A" BorderThickness="1" Padding="8,5" FontSize="11.5"
                                  Text="" ToolTip="Enter custom CS2 server IP or hostname"/>
-                        <Button x:Name="BtnUseCustom" Grid.Column="2" Content="Use IP" Style="{StaticResource ActionBtn}" Padding="9,5" FontSize="11"/>
+                        <Button x:Name="BtnUseCustom" Grid.Column="2" Content="Use IP" Style="{StaticResource ActionBtn}" Padding="10,5" FontSize="11"/>
                     </Grid>
                 </Grid>
             </Border>
         </Grid>
 
-        <!-- ROW 3: Clean Action Bar -->
-        <Border Grid.Row="3" Style="{StaticResource Card}" Padding="12,8" Margin="0,0,0,6">
+        <!-- ROW 3: Master Action Bar (Matching WinCS2Lab) -->
+        <Border Grid.Row="3" Style="{StaticResource Card}" Padding="13,9" Margin="0,0,0,8">
             <DockPanel>
                 <StackPanel Orientation="Horizontal" DockPanel.Dock="Left" VerticalAlignment="Center">
                     <Button x:Name="BtnFullTest" Content="Start Full Test" Style="{StaticResource PrimaryBtn}" Margin="0,0,9,0"/>
-                    <CheckBox x:Name="ChkLoopTest" Content="Continuous Loop" Foreground="#CBD5E1" FontSize="11.5" VerticalAlignment="Center" Margin="0,0,12,0" ToolTip="Continuously repeat 1. Unloaded -> 2. Download -> 3. Upload until stopped"/>
+                    <CheckBox x:Name="ChkLoopTest" Content="Continuous Loop" Foreground="#A1A1AA" FontSize="11.5" VerticalAlignment="Center" Margin="0,0,12,0" ToolTip="Continuously repeat 1. Unloaded -> 2. Download -> 3. Upload until stopped"/>
                     <Button x:Name="BtnLiveMon" Content="Live 60Hz Monitor" Style="{StaticResource MonitorBtn}"/>
                 </StackPanel>
-                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                    <Button x:Name="BtnOneClick" Content="1-Click Optimize (CS2 Optimal)" Style="{StaticResource OptimizeBtn}" Margin="0,0,8,0" ToolTip="Scans &amp; saves your exact machine defaults first, then applies the full vendor-agnostic CS2 low-jitter stack"/>
-                    <Button x:Name="BtnRevert" Content="Restore" Style="{StaticResource ActionBtn}" Foreground="#FBBF24" BorderBrush="#92400E" ToolTip="Restores every original value scanned from your PC before optimization"/>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <Button x:Name="BtnOneClick" Content="1-Click Optimize (CS2 Optimal)" Style="{StaticResource OptimizeBtn}" Margin="0,0,8,0" ToolTip="Auto-saves your exact machine defaults first, then applies all checked CS2 low-jitter modules"/>
+                    <Button x:Name="BtnCustomize" Content="Customize (7/7)" Style="{StaticResource ActionBtn}" Margin="0,0,8,0" ToolTip="All 7 proven CS2 network modules are checked by default. Open to uncheck any module (e.g. DNS)."/>
+                    <Button x:Name="BtnRevert" Content="Restore" Style="{StaticResource ActionBtn}" Foreground="#FBBF24" BorderBrush="#52401E" ToolTip="Restores every original value scanned from your PC before optimization"/>
                 </StackPanel>
             </DockPanel>
         </Border>
 
-        <!-- ROW 4: Live Log Footer -->
-        <TextBlock Grid.Row="4" x:Name="TxtFooterLog" Text="Initializing topology, geolocation &amp; closest CS2 servers..."
-                   FontSize="11" Foreground="#64748B" FontFamily="Consolas" TextTrimming="CharacterEllipsis"/>
+        <!-- ROW 4: Footer Status + Busy Bar (Matching WinCS2Lab) -->
+        <DockPanel Grid.Row="4">
+            <TextBlock x:Name="TxtFooterLog" Text="Scanning hardware, network audit &amp; closest FACEIT/Valve CS2 relays..."
+                       FontSize="11.5" Foreground="#71717A" FontFamily="Consolas" TextTrimming="CharacterEllipsis"/>
+            <ProgressBar x:Name="BarBusy" Width="150" Height="6" IsIndeterminate="True" Visibility="Collapsed" HorizontalAlignment="Right" Background="#18181B" Foreground="#6366F1" BorderThickness="0"/>
+        </DockPanel>
+    </Grid>
+</Window>
+"@
+
+$script:CustomizeXaml = @"
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Customize 1-Click Network Optimizations - WinJitterLab"
+        Width="620" Height="515" ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner"
+        Background="#09090B" Foreground="#F4F4F5" FontFamily="Segoe UI">
+    <Window.Resources>
+        <Style x:Key="OptChk" TargetType="CheckBox">
+            <Setter Property="Foreground" Value="#F4F4F5"/>
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Margin" Value="0,0,0,2"/>
+            <Setter Property="Cursor" Value="Hand"/>
+        </Style>
+        <Style x:Key="OptSub" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="#71717A"/>
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="Margin" Value="22,0,0,10"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+        </Style>
+        <Style x:Key="ModalBtn" TargetType="Button">
+            <Setter Property="Background" Value="#18181B"/>
+            <Setter Property="Foreground" Value="#F4F4F5"/>
+            <Setter Property="BorderBrush" Value="#3F3F46"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="14,8"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="bd" Property="Opacity" Value="0.88"/></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+    <Grid Margin="18">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <StackPanel Grid.Row="0" Margin="0,0,0,12">
+            <TextBlock Text="Customize 1-Click CS2 Network Modules" FontSize="17" FontWeight="Bold" Foreground="#F4F4F5"/>
+            <TextBlock Text="All 7 verified low-jitter improvements are enabled by default. Uncheck anything you prefer to skip." FontSize="12" Foreground="#A1A1AA" Margin="0,3,0,0"/>
+        </StackPanel>
+
+        <Border Grid.Row="1" Background="#111114" BorderBrush="#27272A" BorderThickness="1" CornerRadius="10" Padding="14,12">
+            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                <StackPanel>
+                    <CheckBox x:Name="OptNicBuffers" Content="NIC TX &amp; RX Ring Buffers (512 / 512)" Style="{StaticResource OptChk}"/>
+                    <TextBlock Text="Empirically optimal Realtek/Intel buffer sweet spot (auto-snapped to your driver's valid range)." Style="{StaticResource OptSub}"/>
+
+                    <CheckBox x:Name="OptNicOffloads" Content="Disable NIC Offloads, EEE &amp; Interrupt Moderation (Keep HW Checksums)" Style="{StaticResource OptChk}"/>
+                    <TextBlock Text="Turns off Interrupt Moderation, Flow Control, EEE, Green Ethernet, GigaLite, LSOv2, RSC, ARP/NS &amp; WoL across all vendors." Style="{StaticResource OptSub}"/>
+
+                    <CheckBox x:Name="OptNicPowerIrq" Content="NIC Power Saving Off &amp; High Interrupt Priority (Keep MSI-X)" Style="{StaticResource OptChk}"/>
+                    <TextBlock Text="Sets PnPCapabilities=24, PowerDownPll=0, DevicePriority=High without risky manual CPU core pinning." Style="{StaticResource OptSub}"/>
+
+                    <CheckBox x:Name="OptNdisBindings" Content="Disable Unnecessary NDIS Filter Bindings (ms_pacer / LLDP)" Style="{StaticResource OptChk}"/>
+                    <TextBlock Text="Unbinds QoS Packet Scheduler (ms_pacer), LLDP, LLTD &amp; Responder from Ethernet to eliminate FIFO overhead." Style="{StaticResource OptSub}"/>
+
+                    <CheckBox x:Name="OptTcpBbr2Pacing" Content="Safe Windows 11 BBRv2 + Kernel Pacing (always) + Loopback Fix" Style="{StaticResource OptChk}"/>
+                    <TextBlock Text="Disables IPv4/IPv6 loopbacklargemtu first (protects Steam &amp; Discord), runs 6 live loopback tests &amp; auto-rolls back if any fail." Style="{StaticResource OptSub}"/>
+
+                    <CheckBox x:Name="OptUdpAfdMmcss" Content="UDP URO/USO Off, TCP NoDelay, AFD=1500, MMCSS, Timer &amp; ASPM/USB=0" Style="{StaticResource OptChk}"/>
+                    <TextBlock Text="Clean gaming OS stack: UDP URO/USO off, TcpAckFrequency/TCPNoDelay=1, AFD=1500, MMCSS Games High, GlobalTimer=1, AC ASPM/USB=0." Style="{StaticResource OptSub}"/>
+
+                    <CheckBox x:Name="OptCloudflareDns" Content="Cloudflare IPv4 &amp; IPv6 DNS (1.1.1.1 / 1.0.0.1)" Style="{StaticResource OptChk}"/>
+                    <TextBlock Text="Fast low-latency DNS on Ethernet (uncheck if you use Pi-hole, NextDNS, or custom ISP DNS)." Style="{StaticResource OptSub}" Margin="22,0,0,2"/>
+                </StackPanel>
+            </ScrollViewer>
+        </Border>
+
+        <DockPanel Grid.Row="2" Margin="0,12,0,0">
+            <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
+                <Button x:Name="BtnSelectAll" Content="Select All" Style="{StaticResource ModalBtn}" Margin="0,0,8,0"/>
+                <Button x:Name="BtnKeepDns" Content="All Except DNS" Style="{StaticResource ModalBtn}"/>
+            </StackPanel>
+            <Button x:Name="BtnSaveCustomize" Content="Save &amp; Close" Style="{StaticResource ModalBtn}" Background="#6366F1" BorderBrush="#818CF8" HorizontalAlignment="Right" Padding="18,8"/>
+        </DockPanel>
     </Grid>
 </Window>
 "@
@@ -1198,14 +1476,16 @@ function Start-WinJitterLabGui {
     $ctl = @{}
     foreach ($name in @(
         'AdminBadge','AdminBadgeText','TxtPublicIp','TxtIsp','TxtEdge','TxtNic',
-        'AimGameBox','TxtAimGame','AimStreamBox','TxtAimStream','AimRtcBox','TxtAimRtc','GradeBox','TxtGrade',
+        'AimGameBox','TxtAimGame','AimStreamBox','TxtAimStream','AimRtcBox','TxtAimRtc',
+        'AuditBox','TxtAuditScore','GradeBox','TxtGrade',
         'TxtLivePing','TxtLiveJitter','TxtPingRange','TxtLossPct','TxtLossCounts','TxtPhase','TxtTargetLabel',
         'TxtDlMbps','BarDl','TxtDlBloat','TxtUlMbps','BarUl','TxtUlBloat',
+        'BtnTabTelemetry','BtnTabAudit','BtnRescanAudit','PanelTelemetry','PanelAudit','LstAudit','TxtLog',
         'Step1Box','TxtStep1','Step2Box','TxtStep2','Step3Box','TxtStep3',
         'ChartCanvas','TxtChartScale','DistCanvas','TxtDistLegend',
         'LblHop1','TxtHop1','LblHop2','TxtHop2','LblHop3','TxtHop3','TxtVerdict',
         'MapCanvas','TxtMapHud','BtnMapZoom','BtnFiltAll','BtnFiltFaceit','BtnFiltValve','BtnScanServers','LstServers','TxtCustomIp','BtnUseCustom',
-        'BtnFullTest','ChkLoopTest','BtnLiveMon','BtnOneClick','BtnRevert','TxtFooterLog'
+        'BtnFullTest','ChkLoopTest','BtnLiveMon','BtnOneClick','BtnCustomize','BtnRevert','TxtFooterLog','BarBusy'
     )) {
         $ctl[$name] = $win.FindName($name)
     }
@@ -1213,16 +1493,22 @@ function Start-WinJitterLabGui {
     $brushConv = New-Object Windows.Media.BrushConverter
     if (Test-IsAdmin) {
         $ctl.AdminBadge.Background     = $brushConv.ConvertFrom('#064E3B')
+        $ctl.AdminBadge.BorderBrush    = $brushConv.ConvertFrom('#059669')
         $ctl.AdminBadgeText.Text       = 'ADMIN MODE'
         $ctl.AdminBadgeText.Foreground = $brushConv.ConvertFrom('#34D399')
     } else {
         $ctl.AdminBadge.Background     = $brushConv.ConvertFrom('#451A03')
-        $ctl.AdminBadgeText.Text       = 'READ-ONLY (Run as Admin to Optimize)'
+        $ctl.AdminBadge.BorderBrush    = $brushConv.ConvertFrom('#92400E')
+        $ctl.AdminBadgeText.Text       = 'READ-ONLY (Click Optimize to Elevate)'
         $ctl.AdminBadgeText.Foreground = $brushConv.ConvertFrom('#FBBF24')
     }
 
+    $selectedOptions = Get-DefaultNetworkOptions
+    $logQueue = New-Object System.Collections.Concurrent.ConcurrentQueue[string]
+
     $state = [hashtable]::Synchronized(@{
         Running       = $false
+        ActionBusy    = $false
         Mode          = 'IDLE'
         ActiveStep    = 0
         Cancel        = $false
@@ -1252,6 +1538,8 @@ function Start-WinJitterLabGui {
         ListDirty     = $true
         MapMode       = 'REGION'
         MapDirty      = $true
+        AuditSnap     = $null
+        AuditDirty    = $false
         DlMbps        = 0.0
         UlMbps        = 0.0
         DlBloatText   = 'DL Active: --'
@@ -1274,7 +1562,7 @@ function Start-WinJitterLabGui {
         LoadedSent    = 0
         LoadedLost    = 0
         Grade         = '--'
-        GradeColor    = '#64748B'
+        GradeColor    = '#71717A'
         AimGame       = '--'
         AimStream     = '--'
         AimRtc        = '--'
@@ -1282,12 +1570,41 @@ function Start-WinJitterLabGui {
         Hop2Text      = '-- ms'
         Hop3Text      = '-- ms'
         Verdict       = "Click 'Start Full Test' to run 1. Unloaded -> 2. Download Load -> 3. Upload Load with live route telemetry."
-        Footer        = 'Scanning Public IP, geolocation, topology & closest CS2 servers...'
+        Footer        = 'Scanning Public IP, geolocation, live network audit & closest FACEIT/Valve CS2 relays...'
         PingHistory   = (New-Object System.Collections.ArrayList)
         JitterHistory = (New-Object System.Collections.ArrayList)
         PhaseHistory  = (New-Object System.Collections.ArrayList)
         ActiveWorker  = $null
+        AuditWorker   = $null
     })
+
+    # Pre-capture helper function definitions for isolated background Audit / Optimize / Restore runspaces (WinCS2Lab pattern)
+    $fnDefs = @{}
+    foreach ($fnName in @(
+        'Test-IsAdmin','Get-ActiveEthernetAdapter','Get-NicClassRegPath','Get-PowerCfgAcIndex','Wait-NicUp',
+        'Test-LoopbackTcp','Save-BaselineOnce','Resolve-NicEnumValue','Write-AppLog','Get-DefaultNetworkOptions',
+        'Get-NetworkAuditSnapshot','Invoke-OneClickOptimizeAction','Invoke-RestoreSavedDefaultsAction'
+    )) {
+        $cmd = Get-Command -Name $fnName -CommandType Function -ErrorAction SilentlyContinue
+        if ($cmd) { $fnDefs[$fnName] = $cmd.ScriptBlock }
+    }
+
+    $startIsoTask = {
+        param([scriptblock]$Script, [object[]]$ArgsList)
+        $iss = [System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault()
+        foreach ($kv in $fnDefs.GetEnumerator()) {
+            $iss.Commands.Add((New-Object System.Management.Automation.Runspaces.SessionStateFunctionEntry($kv.Key, $kv.Value.ToString())))
+        }
+        $rs = [System.Management.Automation.Runspaces.RunspaceFactory]::CreateRunspace($iss)
+        $rs.Open()
+        $rs.SessionStateProxy.SetVariable('BackupPath', $script:BackupPath)
+        $rs.SessionStateProxy.SetVariable('DataDir', $script:DataDir)
+        $ps = [PowerShell]::Create(); $ps.Runspace = $rs
+        $null = $ps.AddScript($Script)
+        foreach ($a in $ArgsList) { $null = $ps.AddArgument($a) }
+        $async = $ps.BeginInvoke()
+        return [PSCustomObject]@{ PS = $ps; RS = $rs; Async = $async }
+    }
 
     $startBgTask = {
         param([scriptblock]$Script, [object[]]$ArgsList)
@@ -1296,6 +1613,56 @@ function Start-WinJitterLabGui {
         foreach ($a in $ArgsList) { $null = $ps.AddArgument($a) }
         $async = $ps.BeginInvoke()
         return [PSCustomObject]@{ PS = $ps; Async = $async }
+    }
+
+    $triggerAudit = {
+        if ($state.ActionBusy) { return }
+        $state.ActionBusy = $true
+        $state.AuditWorker = & $startIsoTask {
+            param($st, $bakPath)
+            $script:BackupPath = $bakPath
+            $st.AuditSnap  = Get-NetworkAuditSnapshot
+            $st.AuditDirty = $true
+            $st.ActionBusy = $false
+        } @($state, $script:BackupPath)
+    }
+
+    $setActiveTab = {
+        param([string]$TabName)
+        if ($TabName -eq 'AUDIT') {
+            $ctl.PanelTelemetry.Visibility = 'Collapsed'
+            $ctl.PanelAudit.Visibility     = 'Visible'
+            $ctl.BtnRescanAudit.Visibility = 'Visible'
+            $ctl.BtnTabAudit.Background     = $brushConv.ConvertFrom('#1E1B4B')
+            $ctl.BtnTabAudit.BorderBrush    = $brushConv.ConvertFrom('#6366F1')
+            $ctl.BtnTabTelemetry.Background = $brushConv.ConvertFrom('#18181B')
+            $ctl.BtnTabTelemetry.BorderBrush= $brushConv.ConvertFrom('#3F3F46')
+        } else {
+            $ctl.PanelTelemetry.Visibility = 'Visible'
+            $ctl.PanelAudit.Visibility     = 'Collapsed'
+            $ctl.BtnRescanAudit.Visibility = 'Collapsed'
+            $ctl.BtnTabTelemetry.Background = $brushConv.ConvertFrom('#1E1B4B')
+            $ctl.BtnTabTelemetry.BorderBrush= $brushConv.ConvertFrom('#6366F1')
+            $ctl.BtnTabAudit.Background     = $brushConv.ConvertFrom('#18181B')
+            $ctl.BtnTabAudit.BorderBrush    = $brushConv.ConvertFrom('#3F3F46')
+        }
+    }
+
+    $ensureAdminOrElevate = {
+        if (Test-IsAdmin) { return $true }
+        $ans = [Windows.MessageBox]::Show(
+            "Administrator privileges are required to apply or restore network optimizations.`n`nRelaunch WinJitterLab as Administrator now?",
+            'WinJitterLab - Administrator Required',
+            [Windows.MessageBoxButton]::YesNo,
+            [Windows.MessageBoxImage]::Information
+        )
+        if ($ans -eq [Windows.MessageBoxResult]::Yes) {
+            try {
+                Start-Process -FilePath 'powershell.exe' -Verb RunAs -ArgumentList "-NoProfile -ExecutionPolicy Bypass -Command `"irm https://raw.githubusercontent.com/WinOptimusPrime/WinJitterLab/main/WinJitterLab.ps1 | iex`""
+                $win.Close()
+            } catch {}
+        }
+        return $false
     }
 
     # --- Startup Discovery + Real Geolocation Worker ---
@@ -1683,14 +2050,22 @@ function Start-WinJitterLabGui {
         $S.ActiveStep = 0; $S.Phase = 'IDLE - Monitor stopped'; $S.Running = $false; $S.Mode = 'IDLE'
     }
 
-    # --- Wire Buttons ---
+    # --- Wire Buttons & Tabs ---
+    $ctl.BtnTabTelemetry.Add_Click({ & $setActiveTab 'TELEMETRY' })
+    $ctl.BtnTabAudit.Add_Click({     & $setActiveTab 'AUDIT' })
+    $ctl.AuditBox.Add_MouseLeftButtonUp({ & $setActiveTab 'AUDIT' })
+    $ctl.BtnRescanAudit.Add_Click({  & $triggerAudit })
+
     $setFilter = {
         param([string]$Mode)
         $state.ServerFilter = $Mode
         $state.ListDirty = $true; $state.MapDirty = $true
-        $ctl.BtnFiltAll.Background    = $brushConv.ConvertFrom($(if ($Mode -eq 'ALL')    { '#164E63' } else { '#18233C' }))
-        $ctl.BtnFiltFaceit.Background = $brushConv.ConvertFrom($(if ($Mode -eq 'FACEIT') { '#7C2D12' } else { '#18233C' }))
-        $ctl.BtnFiltValve.Background  = $brushConv.ConvertFrom($(if ($Mode -eq 'VALVE')  { '#164E63' } else { '#18233C' }))
+        $ctl.BtnFiltAll.Background    = $brushConv.ConvertFrom($(if ($Mode -eq 'ALL')    { '#1E1B4B' } else { '#18181B' }))
+        $ctl.BtnFiltAll.BorderBrush   = $brushConv.ConvertFrom($(if ($Mode -eq 'ALL')    { '#6366F1' } else { '#3F3F46' }))
+        $ctl.BtnFiltFaceit.Background = $brushConv.ConvertFrom($(if ($Mode -eq 'FACEIT') { '#431407' } else { '#18181B' }))
+        $ctl.BtnFiltFaceit.BorderBrush= $brushConv.ConvertFrom($(if ($Mode -eq 'FACEIT') { '#FB923C' } else { '#3F3F46' }))
+        $ctl.BtnFiltValve.Background  = $brushConv.ConvertFrom($(if ($Mode -eq 'VALVE')  { '#082F49' } else { '#18181B' }))
+        $ctl.BtnFiltValve.BorderBrush = $brushConv.ConvertFrom($(if ($Mode -eq 'VALVE')  { '#38BDF8' } else { '#3F3F46' }))
     }
     $ctl.BtnFiltAll.Add_Click({    & $setFilter 'ALL' })
     $ctl.BtnFiltFaceit.Add_Click({ & $setFilter 'FACEIT' })
@@ -1719,26 +2094,74 @@ function Start-WinJitterLabGui {
     $ctl.ChkLoopTest.Add_Checked({   $state.LoopEnabled = $true })
     $ctl.ChkLoopTest.Add_Unchecked({ $state.LoopEnabled = $false })
     $ctl.BtnFullTest.Add_Click({
+        if ($state.ActionBusy) { return }
         if ($state.Running) { $state.Cancel = $true; $state.Footer = 'Stopping test...' }
-        else { $state.ActiveWorker = & $startBgTask $fullTestBlock @($state) }
+        else { & $setActiveTab 'TELEMETRY'; $state.ActiveWorker = & $startBgTask $fullTestBlock @($state) }
     })
     $ctl.BtnLiveMon.Add_Click({
+        if ($state.ActionBusy) { return }
         if ($state.Running) { $state.Cancel = $true; $state.Footer = 'Stopping live monitor...' }
-        else { $state.ActiveWorker = & $startBgTask $liveMonBlock @($state) }
+        else { & $setActiveTab 'TELEMETRY'; $state.ActiveWorker = & $startBgTask $liveMonBlock @($state) }
+    })
+    $ctl.BtnCustomize.Add_Click({
+        $cReader = New-Object System.Xml.XmlNodeReader ([xml]$script:CustomizeXaml)
+        $dlg = [Windows.Markup.XamlReader]::Load($cReader)
+        $dlg.Owner = $win
+        $cMap = [ordered]@{
+            NicBuffers    = $dlg.FindName('OptNicBuffers')
+            NicOffloads   = $dlg.FindName('OptNicOffloads')
+            NicPowerIrq   = $dlg.FindName('OptNicPowerIrq')
+            NdisBindings  = $dlg.FindName('OptNdisBindings')
+            TcpBbr2Pacing = $dlg.FindName('OptTcpBbr2Pacing')
+            UdpAfdMmcss   = $dlg.FindName('OptUdpAfdMmcss')
+            CloudflareDns = $dlg.FindName('OptCloudflareDns')
+        }
+        foreach ($k in $cMap.Keys) { $cMap[$k].IsChecked = [bool]$selectedOptions[$k] }
+        $dlg.FindName('BtnSelectAll').Add_Click({ foreach ($k in $cMap.Keys) { $cMap[$k].IsChecked = $true } })
+        $dlg.FindName('BtnKeepDns').Add_Click({   foreach ($k in $cMap.Keys) { $cMap[$k].IsChecked = ($k -ne 'CloudflareDns') } })
+        $dlg.FindName('BtnSaveCustomize').Add_Click({
+            foreach ($k in $cMap.Keys) { $selectedOptions[$k] = [bool]$cMap[$k].IsChecked }
+            $cnt = @($selectedOptions.Values | Where-Object { $_ -eq $true }).Count
+            $ctl.BtnCustomize.Content = "Customize ($cnt/$($selectedOptions.Count))"
+            $dlg.DialogResult = $true; $dlg.Close()
+        })
+        $null = $dlg.ShowDialog()
     })
     $ctl.BtnOneClick.Add_Click({
-        if ($state.Running) { return }
-        $state.Footer = 'Scanning & saving every original machine value before applying CS2 Optimal...'
-        $res = Invoke-OneClickOptimizeAction -DetectedOverProvisioned1GBng ([bool]$state.DetectedBng1G)
-        $state.Footer = $res; $state.Verdict = $res
-        $nic = Get-ActiveEthernetAdapter; if ($nic) { $state.NicText = "$($nic.Name) ($($nic.LinkSpeed))"; $state.LinkSpeed = [string]$nic.LinkSpeed }
+        if ($state.Running -or $state.ActionBusy) { return }
+        if (-not (& $ensureAdminOrElevate)) { return }
+        & $setActiveTab 'AUDIT'
+        $state.ActionBusy = $true
+        $state.Footer = 'Running 1-Click CS2 Network Optimizer (saving original defaults first)...'
+        $optCopy = @{}
+        foreach ($k in $selectedOptions.Keys) { $optCopy[$k] = [bool]$selectedOptions[$k] }
+        $state.AuditWorker = & $startIsoTask {
+            param($st, $bng, $opts, $lq, $bakPath)
+            $script:BackupPath = $bakPath
+            $res = Invoke-OneClickOptimizeAction -DetectedOverProvisioned1GBng $bng -Options $opts -LogQueue $lq
+            $st.Footer = $res; $st.Verdict = $res
+            $nic = Get-ActiveEthernetAdapter; if ($nic) { $st.NicText = "$($nic.Name) ($($nic.LinkSpeed))"; $st.LinkSpeed = [string]$nic.LinkSpeed }
+            $st.AuditSnap  = Get-NetworkAuditSnapshot
+            $st.AuditDirty = $true
+            $st.ActionBusy = $false
+        } @($state, [bool]$state.DetectedBng1G, $optCopy, $logQueue, $script:BackupPath)
     })
     $ctl.BtnRevert.Add_Click({
-        if ($state.Running) { return }
+        if ($state.Running -or $state.ActionBusy) { return }
+        if (-not (& $ensureAdminOrElevate)) { return }
+        & $setActiveTab 'AUDIT'
+        $state.ActionBusy = $true
         $state.Footer = 'Restoring every saved original machine value...'
-        $res = Invoke-RestoreSavedDefaultsAction
-        $state.Footer = $res; $state.Verdict = $res
-        $nic = Get-ActiveEthernetAdapter; if ($nic) { $state.NicText = "$($nic.Name) ($($nic.LinkSpeed))"; $state.LinkSpeed = [string]$nic.LinkSpeed }
+        $state.AuditWorker = & $startIsoTask {
+            param($st, $lq, $bakPath)
+            $script:BackupPath = $bakPath
+            $res = Invoke-RestoreSavedDefaultsAction -LogQueue $lq
+            $st.Footer = $res; $st.Verdict = $res
+            $nic = Get-ActiveEthernetAdapter; if ($nic) { $st.NicText = "$($nic.Name) ($($nic.LinkSpeed))"; $st.LinkSpeed = [string]$nic.LinkSpeed }
+            $st.AuditSnap  = Get-NetworkAuditSnapshot
+            $st.AuditDirty = $true
+            $st.ActionBusy = $false
+        } @($state, $logQueue, $script:BackupPath)
     })
 
     # --- Pre-allocate 60Hz Dual-Line Telemetry Canvas ---
@@ -1750,10 +2173,10 @@ function Start-WinJitterLabGui {
 
     $gridLines = @(); $gridLabels = @()
     for ($g = 0; $g -le 4; $g++) {
-        $ln = New-Object Windows.Shapes.Line; $ln.Stroke = $brushConv.ConvertFrom('#1B2A47'); $ln.StrokeThickness = 1
+        $ln = New-Object Windows.Shapes.Line; $ln.Stroke = $brushConv.ConvertFrom('#222228'); $ln.StrokeThickness = 1
         $dash = New-Object Windows.Media.DoubleCollection; [void]$dash.Add(3.0); [void]$dash.Add(4.0); $ln.StrokeDashArray = $dash
         [void]$canvas.Children.Add($ln); $gridLines += $ln
-        $lbl = New-Object Windows.Controls.TextBlock; $lbl.FontSize = 9; $lbl.FontFamily = New-Object Windows.Media.FontFamily('Consolas'); $lbl.Foreground = $brushConv.ConvertFrom('#64748B')
+        $lbl = New-Object Windows.Controls.TextBlock; $lbl.FontSize = 9; $lbl.FontFamily = New-Object Windows.Media.FontFamily('Consolas'); $lbl.Foreground = $brushConv.ConvertFrom('#71717A')
         [void]$canvas.Children.Add($lbl); $gridLabels += $lbl
     }
     $pingFill = New-Object Windows.Media.LinearGradientBrush; $pingFill.StartPoint = New-Object Windows.Point(0,0); $pingFill.EndPoint = New-Object Windows.Point(0,1)
@@ -1865,9 +2288,9 @@ function Start-WinJitterLabGui {
             [void]$mapCanvas.Children.Add($gl)
         }
 
-        # Vector Continents
-        $landFill   = $brushConv.ConvertFrom('#152442')
-        $landStroke = $brushConv.ConvertFrom('#2E4978')
+        # Vector Continents (Obsidian/Zinc theme)
+        $landFill   = $brushConv.ConvertFrom('#181820')
+        $landStroke = $brushConv.ConvertFrom('#3F3F52')
         foreach ($polyCoords in $worldContinents) {
             $pg = New-Object Windows.Shapes.Polygon
             $pg.Fill = $landFill; $pg.Stroke = $landStroke; $pg.StrokeThickness = $(if ($isZoomed) { 1.1 } else { 0.85 })
@@ -2035,7 +2458,7 @@ function Start-WinJitterLabGui {
         param($Box, $Txt, [string]$Val)
         $Txt.Text = $Val
         if ($Val -eq '--') {
-            $Txt.Foreground = $brushConv.ConvertFrom('#64748B'); $Box.Background = $brushConv.ConvertFrom('#0D1528'); $Box.BorderBrush = $brushConv.ConvertFrom('#243454')
+            $Txt.Foreground = $brushConv.ConvertFrom('#71717A'); $Box.Background = $brushConv.ConvertFrom('#0A0A0D'); $Box.BorderBrush = $brushConv.ConvertFrom('#27272A')
         } else {
             $st = Get-AimTierStyle $Val
             $Txt.Foreground = $brushConv.ConvertFrom($st.Fg); $Box.Background = $brushConv.ConvertFrom($st.Bg); $Box.BorderBrush = $brushConv.ConvertFrom($st.Bd)
@@ -2116,9 +2539,9 @@ function Start-WinJitterLabGui {
         $ctl.TxtPhase.Text = $state.Phase; $ctl.TxtTargetLabel.Text = "Target: $($state.TargetName)"
 
         $ctl.TxtStep1.Text = $state.Step1Text; $ctl.TxtStep2.Text = $state.Step2Text; $ctl.TxtStep3.Text = $state.Step3Text
-        $ctl.Step1Box.BorderBrush = $brushConv.ConvertFrom($(if ($state.ActiveStep -eq 1) { '#10B981' } else { '#1D2D4D' }))
-        $ctl.Step2Box.BorderBrush = $brushConv.ConvertFrom($(if ($state.ActiveStep -eq 2) { '#38BDF8' } else { '#1D2D4D' }))
-        $ctl.Step3Box.BorderBrush = $brushConv.ConvertFrom($(if ($state.ActiveStep -eq 3) { '#A78BFA' } else { '#1D2D4D' }))
+        $ctl.Step1Box.BorderBrush = $brushConv.ConvertFrom($(if ($state.ActiveStep -eq 1) { '#34D399' } else { '#27272A' }))
+        $ctl.Step2Box.BorderBrush = $brushConv.ConvertFrom($(if ($state.ActiveStep -eq 2) { '#38BDF8' } else { '#27272A' }))
+        $ctl.Step3Box.BorderBrush = $brushConv.ConvertFrom($(if ($state.ActiveStep -eq 3) { '#818CF8' } else { '#27272A' }))
 
         & $applyAimStyle $ctl.AimGameBox   $ctl.TxtAimGame   $state.AimGame
         & $applyAimStyle $ctl.AimStreamBox $ctl.TxtAimStream $state.AimStream
@@ -2126,13 +2549,45 @@ function Start-WinJitterLabGui {
         $ctl.TxtGrade.Text = $state.Grade; $ctl.TxtGrade.Foreground = $brushConv.ConvertFrom($state.GradeColor); $ctl.GradeBox.BorderBrush = $brushConv.ConvertFrom($state.GradeColor)
         $ctl.TxtVerdict.Text = $state.Verdict; $ctl.TxtFooterLog.Text = $state.Footer
 
-        if ($state.Running) {
+        # Drain live optimizer/restore log queue into TxtLog
+        $logLine = $null; $addedLog = $false
+        while ($logQueue.TryDequeue([ref]$logLine)) { $ctl.TxtLog.AppendText("$logLine`r`n"); $addedLog = $true }
+        if ($addedLog) { $ctl.TxtLog.ScrollToEnd() }
+
+        # Refresh Live Network Audit checklist & header badge when ready
+        if ($state.AuditDirty -and $state.AuditSnap) {
+            $as = $state.AuditSnap
+            $ctl.TxtAuditScore.Text = "$($as.Score)%"
+            $aCol = if ($as.Score -ge 90) { '#34D399' } elseif ($as.Score -ge 60) { '#38BDF8' } else { '#FBBF24' }
+            $ctl.TxtAuditScore.Foreground = $brushConv.ConvertFrom($aCol)
+            $ctl.AuditBox.BorderBrush     = $brushConv.ConvertFrom($aCol)
+            $ctl.BtnTabAudit.Content      = "Live Network Audit ($($as.Passed)/$($as.Total) - $($as.Score)%)"
+            $ctl.LstAudit.Items.Clear()
+            foreach ($item in $as.Checklist) {
+                $tag = if ($item.Ok) { '[OK]  ' } else { '[TODO]' }
+                $tb = New-Object Windows.Controls.TextBlock
+                $tb.Text = ("{0} {1,-32} {2}" -f $tag, $item.Category, $item.Detail)
+                $tb.Foreground = $brushConv.ConvertFrom($(if ($item.Ok) { '#34D399' } else { '#FBBF24' }))
+                $tb.Margin = '2,2,2,2'
+                [void]$ctl.LstAudit.Items.Add($tb)
+            }
+            $state.AuditDirty = $false
+        }
+
+        $ctl.BarBusy.Visibility = if ($state.ActionBusy) { 'Visible' } else { 'Collapsed' }
+        if ($state.Running -or $state.ActionBusy) {
             $ctl.BtnFullTest.Content = if ($state.Mode -eq 'FULL') { 'Stop Test' } else { 'Start Full Test' }
             $ctl.BtnLiveMon.Content  = if ($state.Mode -eq 'MONITOR') { 'Stop Monitor' } else { 'Live 60Hz Monitor' }
-            $ctl.BtnOneClick.IsEnabled = $false; $ctl.BtnRevert.IsEnabled = $false
+            $ctl.BtnOneClick.IsEnabled  = $false
+            $ctl.BtnCustomize.IsEnabled = $false
+            $ctl.BtnRevert.IsEnabled    = $false
+            $ctl.BtnRescanAudit.IsEnabled = $false
         } else {
             $ctl.BtnFullTest.Content = 'Start Full Test'; $ctl.BtnLiveMon.Content = 'Live 60Hz Monitor'
-            $ctl.BtnOneClick.IsEnabled = $true; $ctl.BtnRevert.IsEnabled = $true
+            $ctl.BtnOneClick.IsEnabled  = $true
+            $ctl.BtnCustomize.IsEnabled = $true
+            $ctl.BtnRevert.IsEnabled    = $true
+            $ctl.BtnRescanAudit.IsEnabled = $true
         }
 
         # Redraw World Map on resize or target change + animate 60Hz packet pulse dot!
@@ -2298,13 +2753,14 @@ function Start-WinJitterLabGui {
     $win.Add_Closing({ $state.Cancel = $true; $timer.Stop() })
 
     if ($TestGuiLoad) {
-        Write-Host "WPF v3.4 Full Init (60Hz Interpolated Oscilloscope + Catmull-Rom Spline + 5Hz Clean ICMP + FACEIT/Valve Regional Map): PASS!"
+        Write-Host "WPF v4.0 Full Init (WinCS2Lab Obsidian/Zinc UI + Live 9-Point Network Auditor + Customize Modal + 60Hz Interpolated Waveform + FACEIT/Valve Map): PASS!"
         $win.Close()
         return
     }
 
     try { $initNic = Get-ActiveEthernetAdapter; if ($initNic -and -not (Test-Path $script:BackupPath)) { $null = Save-BaselineOnce -NicName $initNic.Name } } catch {}
     $null = & $startBgTask $scanServersBlock @($state)
+    & $triggerAudit
     $timer.Start()
     $null = $win.ShowDialog()
 }
@@ -2314,7 +2770,7 @@ function Start-WinJitterLabGui {
 #region --- Engine Self-Test & CLI Entrypoint ---
 
 if ($TestEngine) {
-    Write-Host "=== Testing WinJitterLab v3.0 Native C# Engine + Haversine Geo + Cloudflare AIM ==="
+    Write-Host "=== Testing WinJitterLab v4.0 Native C# Engine + Haversine Geo + Quality Ratings ==="
     $km = [Math]::Round((Get-HaversineKm 53.20 5.80 50.11 8.68), 0)
     Write-Host "  Geo Haversine Check (NL -> FRA): $km km (fiber floor ~$([Math]::Round(($km*2)/200,1)) ms)"
     $eng = New-Object WjlSpeedEngine
@@ -2331,9 +2787,14 @@ if ($TestEngine) {
 }
 
 if ($AuditOnly) {
-    $nic = Get-ActiveEthernetAdapter
-    if ($nic) { Write-Host "Active NIC: $($nic.Name) ($($nic.InterfaceDescription) | $($nic.LinkSpeed))" }
-    Get-NetTCPSetting | Where-Object { $_.SettingName -in 'Internet','InternetCustom' } | Format-Table SettingName, CongestionProvider, AutoTuningLevelLocal, EcnCapability -AutoSize
+    $a = Get-NetworkAuditSnapshot
+    Write-Host "`n=== WinJitterLab v$($script:Version) Live Network Audit (Readiness: $($a.Score)% | $($a.Passed)/$($a.Total)) ===" -ForegroundColor Cyan
+    Write-Host "  NIC : $($a.LinkText) | TCP: $($a.Congestion) | Loopback Safe: $($a.LoopbackSafe)" -ForegroundColor Gray
+    foreach ($it in $a.Checklist) {
+        $col = if ($it.Ok) { 'Green' } else { 'Yellow' }
+        $tag = if ($it.Ok) { '[OK]  ' } else { '[TODO]' }
+        Write-Host ("  {0} {1,-32} {2}" -f $tag, $it.Category, $it.Detail) -ForegroundColor $col
+    }
     return
 }
 if ($Revert) { Write-Host (Invoke-RestoreSavedDefaultsAction); return }
