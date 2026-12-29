@@ -73,21 +73,22 @@ After CS2's network telemetry update exposed live **`↓Jitter` / `↑Jitter`** 
 
 ---
 
-## Features Inside the 60Hz Tactical Dashboard (v3.0)
+## Features Inside the 60Hz Tactical Dashboard (v3.2)
 
-### 1. Live Vector World Map & Animated Geodesic Route
-- Plots **your real geolocation** as a pulsing emerald beacon alongside **14 global Valve CS2 SDR & DNS relays** color-coded by live ping.
-- Draws a **curved glowing route arc** to any selected server with a **60Hz animated packet pulse** flying across the globe, plus real **Haversine distance (km)** and **theoretical glass-fiber speed-of-light RTT floor**.
-- Click any server in the auto-ranked closest-servers list (or enter a custom CS2 server IP) to re-route instantly.
+### 1. Auto-Zoom Regional Map — Live FACEIT & Valve CS2 Relays
+- **Smart Regional Auto-Zoom:** Automatically zooms the vector map into your continent (**Europe**, **North America**, or **Asia-Pacific**) so nearby servers, city names, and live pings are clearly readable — with a 1-click **`World` / `Region`** toggle (and automatic World zoom-out if you click a cross-continent server).
+- **22 Live-Verified FACEIT & Valve CS2 Servers:** Plots **your real geolocation** (pulsing green beacon) alongside **FACEIT servers** (orange `[F]` markers — Amsterdam, Rotterdam, Frankfurt, London, Helsinki, Virginia) and **Valve CS2 SDR relays** (cyan `[V]` markers — Amsterdam, Paris, Frankfurt, London, Helsinki, Vienna, Stockholm, Warsaw, Madrid, Virginia, Chicago, Los Angeles, Singapore, Tokyo) with instant **`All` / `FACEIT` / `Valve`** filter buttons.
+- Draws a **curved glowing route arc** to any selected server with a **60Hz animated packet pulse**, real **Haversine distance (km)**, and **theoretical glass-fiber speed-of-light RTT floor**.
 
-### 2. 60Hz Dual-Line Telemetry, Percentile Whiskers & Quality Ratings
+### 2. 60Hz Smooth UI + 5Hz Rate-Limit-Safe ICMP Probing, Percentile Whiskers & Quality Ratings
 - **Top Priority Layout:** **Live Ping & Jitter** (left) -> **Packet Loss & Status** -> **Download Speed (Mbps)** -> **Upload Speed (Mbps)** (right).
+- **60Hz Rendering, 5Hz Clean Probing:** UI charts, gauges, and route animations render at silky-smooth **60Hz**, while ICMP probes run at a rate-limit-proof **~5 pings/sec** (`185–200 ms`) so Google DNS, FACEIT, and Valve servers never trigger DDoS ICMP policer drops (eliminating false packet loss).
 - **Network Quality Ratings + Bufferbloat Grade:** Live **`CS2 Gaming`**, **`Streaming`**, and **`Voice / RTC`** quality badges (`Great` / `Good` / `Average` / `Poor` / `Bad`) alongside your **`A+` to `F`** Bufferbloat Grade.
-- **3-Phase Live Stepper + Smooth 60Hz Dual-Line Waveform:** Native C# async `SpeedEngine` runs **`1. Unloaded`** -> **`2. Download Load`** (6 async streams) -> **`3. Upload Load`** (4 async streams) with phase-colored background bands, smooth cyan Ping & orange Jitter lines, and glowing live tip dots.
+- **3-Phase Live Stepper + Smooth 60Hz Dual-Line Waveform:** Native C# async `SpeedEngine` runs **`1. Unloaded`** -> **`2. Download Load`** (6 async streams) -> **`3. Upload Load`** (4 async streams, 16 MB smooth chunks) with phase-colored background bands, smooth cyan Ping & orange Jitter lines, and glowing live tip dots.
 - **Latency Spread Distribution Strip:** Interactive **Min / IQR (25th–75th) / Median / P95 whisker bars** comparing Unloaded, Download Active, and Upload Active spread side-by-side.
 - **Continuous Testing:** Toggle **Continuous Loop** to keep cycling full Unloaded -> Download -> Upload runs, or launch **Live 60Hz Monitor** on a second monitor.
 
-### 2. True `1-Click Optimize (CS2 Optimal)` + 1-Click `Restore`
+### 3. True `1-Click Optimize (CS2 Optimal)` + 1-Click `Restore`
 Before changing **anything**, WinJitterLab automatically scans and saves **every single original Windows, NIC, DNS, registry, binding, and power value** of your machine into `%USERPROFILE%\WinJitterLab\original_machine_defaults.json` (never overwritten), so clicking **`Restore`** puts every single setting right back to your PC's exact original state.
 
 Auto-detects your active wired Ethernet adapter **regardless of adapter name or vendor** (**Realtek, Intel I219/I225/I226, Killer, Marvell/Aquantia, Broadcom**), then applies:
