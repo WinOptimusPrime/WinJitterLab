@@ -35,7 +35,7 @@ param(
 )
 
 $ErrorActionPreference = 'Continue'
-$script:Version    = '1.1.0'
+$script:Version    = '1.2.0'
 $script:DataDir    = Join-Path $env:USERPROFILE 'WinJitterLab'
 $script:BackupPath = Join-Path $script:DataDir 'baseline_backup.json'
 
@@ -404,22 +404,37 @@ function Invoke-FactoryRevertAction {
 $script:WpfXaml = @"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="WinJitterLab v1.1 - Live Bufferbloat, Jitter &amp; Network Optimizer"
-        Width="1160" Height="780" MinWidth="980" MinHeight="680"
+        Title="WinJitterLab v1.2 - Live 60Hz Bufferbloat, Jitter &amp; Network Optimizer"
+        Width="1180" Height="790" MinWidth="980" MinHeight="680"
         WindowStartupLocation="CenterScreen"
-        Background="#0A0E17" Foreground="#F9FAFB" FontFamily="Segoe UI">
+        Foreground="#F8FAFC" FontFamily="Segoe UI">
+    <Window.Background>
+        <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+            <GradientStop Color="#060A15" Offset="0.0"/>
+            <GradientStop Color="#0D1529" Offset="0.48"/>
+            <GradientStop Color="#121A33" Offset="0.82"/>
+            <GradientStop Color="#080D1B" Offset="1.0"/>
+        </LinearGradientBrush>
+    </Window.Background>
     <Window.Resources>
         <Style x:Key="Card" TargetType="Border">
-            <Setter Property="Background" Value="#111827"/>
-            <Setter Property="BorderBrush" Value="#1F2937"/>
+            <Setter Property="Background">
+                <Setter.Value>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                        <GradientStop Color="#E6131C32" Offset="0.0"/>
+                        <GradientStop Color="#E60D1426" Offset="1.0"/>
+                    </LinearGradientBrush>
+                </Setter.Value>
+            </Setter>
+            <Setter Property="BorderBrush" Value="#253452"/>
             <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="CornerRadius" Value="12"/>
-            <Setter Property="Padding" Value="14"/>
+            <Setter Property="CornerRadius" Value="14"/>
+            <Setter Property="Padding" Value="15"/>
         </Style>
         <Style x:Key="ActionBtn" TargetType="Button">
-            <Setter Property="Background" Value="#1F2937"/>
-            <Setter Property="Foreground" Value="#F3F4F6"/>
-            <Setter Property="BorderBrush" Value="#374151"/>
+            <Setter Property="Background" Value="#182238"/>
+            <Setter Property="Foreground" Value="#E2E8F0"/>
+            <Setter Property="BorderBrush" Value="#314264"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="Padding" Value="14,8"/>
             <Setter Property="FontSize" Value="12.5"/>
@@ -431,7 +446,7 @@ $script:WpfXaml = @"
                         <Border x:Name="bd" Background="{TemplateBinding Background}"
                                 BorderBrush="{TemplateBinding BorderBrush}"
                                 BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="8" Padding="{TemplateBinding Padding}">
+                                CornerRadius="9" Padding="{TemplateBinding Padding}">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         </Border>
                         <ControlTemplate.Triggers>
@@ -439,7 +454,7 @@ $script:WpfXaml = @"
                                 <Setter TargetName="bd" Property="Opacity" Value="0.88"/>
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
-                                <Setter TargetName="bd" Property="Opacity" Value="0.45"/>
+                                <Setter TargetName="bd" Property="Opacity" Value="0.42"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -447,13 +462,27 @@ $script:WpfXaml = @"
             </Setter>
         </Style>
         <Style x:Key="PrimaryBtn" TargetType="Button" BasedOn="{StaticResource ActionBtn}">
-            <Setter Property="Background" Value="#0891B2"/>
-            <Setter Property="BorderBrush" Value="#22D3EE"/>
+            <Setter Property="Background">
+                <Setter.Value>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                        <GradientStop Color="#0284C7" Offset="0.0"/>
+                        <GradientStop Color="#2563EB" Offset="1.0"/>
+                    </LinearGradientBrush>
+                </Setter.Value>
+            </Setter>
+            <Setter Property="BorderBrush" Value="#38BDF8"/>
             <Setter Property="Foreground" Value="#FFFFFF"/>
         </Style>
         <Style x:Key="MonitorBtn" TargetType="Button" BasedOn="{StaticResource ActionBtn}">
-            <Setter Property="Background" Value="#065F46"/>
-            <Setter Property="BorderBrush" Value="#10B981"/>
+            <Setter Property="Background">
+                <Setter.Value>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                        <GradientStop Color="#059669" Offset="0.0"/>
+                        <GradientStop Color="#0D9488" Offset="1.0"/>
+                    </LinearGradientBrush>
+                </Setter.Value>
+            </Setter>
+            <Setter Property="BorderBrush" Value="#34D399"/>
             <Setter Property="Foreground" Value="#ECFDF5"/>
         </Style>
     </Window.Resources>
@@ -476,10 +505,10 @@ $script:WpfXaml = @"
                 </Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <TextBlock Text="WinJitterLab" FontSize="22" FontWeight="Bold" Foreground="#22D3EE"/>
-                        <TextBlock Text=" v1.1" FontSize="13" Foreground="#6B7280" VerticalAlignment="Bottom" Margin="4,0,12,2"/>
-                        <Border x:Name="AdminBadge" Background="#1F2937" CornerRadius="6" Padding="8,2" VerticalAlignment="Center">
-                            <TextBlock x:Name="AdminBadgeText" Text="CHECKING..." FontSize="11" FontWeight="Bold" Foreground="#9CA3AF"/>
+                        <TextBlock Text="WinJitterLab" FontSize="22" FontWeight="Bold" Foreground="#38BDF8"/>
+                        <TextBlock Text=" v1.2" FontSize="13" Foreground="#64748B" VerticalAlignment="Bottom" Margin="4,0,12,2"/>
+                        <Border x:Name="AdminBadge" Background="#1E293B" CornerRadius="6" Padding="8,2" VerticalAlignment="Center">
+                            <TextBlock x:Name="AdminBadgeText" Text="CHECKING..." FontSize="11" FontWeight="Bold" Foreground="#94A3B8"/>
                         </Border>
                     </StackPanel>
                     <WrapPanel Margin="0,6,0,0">
@@ -589,18 +618,24 @@ $script:WpfXaml = @"
                     </Grid.RowDefinitions>
 
                     <DockPanel Grid.Row="0" Margin="0,0,0,8">
-                        <TextBlock Text="REAL-TIME LATENCY &amp; JITTER GRAPH" FontSize="11" FontWeight="Bold" Foreground="#9CA3AF" VerticalAlignment="Center"/>
+                        <TextBlock Text="REAL-TIME 60Hz LATENCY &amp; JITTER TELEMETRY" FontSize="11" FontWeight="Bold" Foreground="#94A3B8" VerticalAlignment="Center"/>
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                            <Ellipse Width="8" Height="8" Fill="#22D3EE" Margin="0,0,5,0"/>
-                            <TextBlock Text="Ping (ms)" FontSize="11" Foreground="#9CA3AF" Margin="0,0,12,0"/>
-                            <Ellipse Width="8" Height="8" Fill="#F59E0B" Margin="0,0,5,0"/>
-                            <TextBlock Text="Jitter (ms)" FontSize="11" Foreground="#9CA3AF" Margin="0,0,12,0"/>
-                            <TextBlock x:Name="TxtChartScale" Text="Scale: 0-40 ms" FontSize="11" Foreground="#6B7280" FontFamily="Consolas"/>
+                            <Rectangle Width="12" Height="2.5" Fill="#38BDF8" RadiusX="1" RadiusY="1" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                            <TextBlock Text="Ping (ms)" FontSize="11" Foreground="#CBD5E1" Margin="0,0,14,0"/>
+                            <Rectangle Width="12" Height="2.5" Fill="#FB923C" RadiusX="1" RadiusY="1" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                            <TextBlock Text="Jitter (ms)" FontSize="11" Foreground="#CBD5E1" Margin="0,0,14,0"/>
+                            <TextBlock x:Name="TxtChartScale" Text="Scale: 0-20 ms" FontSize="11" Foreground="#64748B" FontFamily="Consolas"/>
                         </StackPanel>
                     </DockPanel>
 
-                    <Border Grid.Row="1" Background="#070B12" BorderBrush="#1E293B" BorderThickness="1" CornerRadius="8" ClipToBounds="True">
-                        <Canvas x:Name="ChartCanvas" Background="Transparent" MinHeight="220"/>
+                    <Border Grid.Row="1" BorderBrush="#1E304F" BorderThickness="1" CornerRadius="10" ClipToBounds="True">
+                        <Border.Background>
+                            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                <GradientStop Color="#080E1D" Offset="0.0"/>
+                                <GradientStop Color="#0B1326" Offset="1.0"/>
+                            </LinearGradientBrush>
+                        </Border.Background>
+                        <Canvas x:Name="ChartCanvas" Background="Transparent" MinHeight="230"/>
                     </Border>
 
                     <!-- Hop-by-Hop Telemetry Strip -->
@@ -692,7 +727,7 @@ $script:WpfXaml = @"
                 <StackPanel Orientation="Horizontal" DockPanel.Dock="Left" VerticalAlignment="Center">
                     <Button x:Name="BtnFullTest" Content="Start Full Test" Style="{StaticResource PrimaryBtn}" Margin="0,0,8,0"/>
                     <CheckBox x:Name="ChkLoopTest" Content="Continuous Loop" Foreground="#CBD5E1" FontSize="12" VerticalAlignment="Center" Margin="0,0,10,0" ToolTip="Continuously repeat Unloaded -> Download -> Upload tests until stopped"/>
-                    <Button x:Name="BtnLiveMon"  Content="Live 20Hz Monitor" Style="{StaticResource MonitorBtn}" Margin="0,0,12,0"/>
+                    <Button x:Name="BtnLiveMon"  Content="Live 60Hz Monitor" Style="{StaticResource MonitorBtn}" Margin="0,0,12,0"/>
                 </StackPanel>
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                     <Button x:Name="BtnOneClick" Content="1-Click Optimize" Style="{StaticResource ActionBtn}" Background="#4F46E5" BorderBrush="#818CF8" Foreground="#FFFFFF" Margin="0,0,6,0" ToolTip="Applies our proven top fixes: Low-Jitter NIC + TX=512 + ms_pacer Off + Safe BBRv2 + Kernel Pacing (auto-backup &amp; loopback test)"/>
@@ -954,8 +989,8 @@ function Start-WinJitterLabGui {
             $S.RfcJit   = $RfcVal.Value
             [void]$S.PingHistory.Add($Ms)
             [void]$S.JitterHistory.Add($jit)
-            while ($S.PingHistory.Count -gt 120)   { $S.PingHistory.RemoveAt(0) }
-            while ($S.JitterHistory.Count -gt 120) { $S.JitterHistory.RemoveAt(0) }
+            while ($S.PingHistory.Count -gt 180)   { $S.PingHistory.RemoveAt(0) }
+            while ($S.JitterHistory.Count -gt 180) { $S.JitterHistory.RemoveAt(0) }
             $st = & $calcStats $AllList.ToArray()
             if ($st) { $S.AvgJit = $st.AvgJit; $S.MinPing = $st.Min; $S.MedPing = $st.Med; $S.P95Ping = $st.P95 }
         }
@@ -1216,40 +1251,42 @@ function Start-WinJitterLabGui {
         $S.Mode    = 'IDLE'
     }
 
-    # --- Live Continuous Monitor Worker (20 Hz Ping / Jitter / Packet Loss) ---
+    # --- Live Continuous Monitor Worker (60 Hz Ping / Jitter / Packet Loss) ---
     $liveMonBlock = {
         param($S)
         $S.Running = $true
         $S.Mode    = 'MONITOR'
         $S.Cancel  = $false
-        $S.Phase   = 'LIVE MONITOR (20 Hz)'
+        $S.Phase   = 'LIVE MONITOR (60 Hz)'
         $S.Sent    = 0; $S.Lost = 0
         [void]$S.PingHistory.Clear(); [void]$S.JitterHistory.Clear()
 
         $target = $S.TargetIp
         $ping   = New-Object System.Net.NetworkInformation.Ping
         $sw     = New-Object System.Diagnostics.Stopwatch
+        $frameSw = New-Object System.Diagnostics.Stopwatch
         $buf    = New-Object byte[] 32
         $opts   = New-Object System.Net.NetworkInformation.PingOptions(64, $true)
         $window = New-Object System.Collections.Generic.List[double]
         $prevMs = -1.0; $rfc = 0.0
 
-        $S.Footer = "Live monitoring $target (20 probes/sec). Click 'Stop' anytime."
+        $S.Footer = "Live 60Hz monitoring $target (smooth line telemetry). Click 'Stop' anytime."
         while (-not $S.Cancel) {
+            $frameSw.Restart()
             $S.Sent++
             try {
-                $sw.Restart(); $rep = $ping.Send($target, 600, $buf, $opts); $sw.Stop()
+                $sw.Restart(); $rep = $ping.Send($target, 500, $buf, $opts); $sw.Stop()
                 if ($rep.Status -eq 'Success') {
                     $ms = $sw.Elapsed.TotalMilliseconds
                     $window.Add($ms)
-                    while ($window.Count -gt 120) { $window.RemoveAt(0) }
+                    while ($window.Count -gt 180) { $window.RemoveAt(0) }
                     $jit = if ($prevMs -ge 0) { [Math]::Abs($ms - $prevMs) } else { 0.0 }
                     if ($prevMs -ge 0) { $rfc = $rfc + ($jit - $rfc) / 16.0 }
                     $prevMs = $ms
                     $S.LivePing = $ms; $S.RfcJit = $rfc
                     [void]$S.PingHistory.Add($ms); [void]$S.JitterHistory.Add($jit)
-                    while ($S.PingHistory.Count -gt 120)   { $S.PingHistory.RemoveAt(0) }
-                    while ($S.JitterHistory.Count -gt 120) { $S.JitterHistory.RemoveAt(0) }
+                    while ($S.PingHistory.Count -gt 180)   { $S.PingHistory.RemoveAt(0) }
+                    while ($S.JitterHistory.Count -gt 180) { $S.JitterHistory.RemoveAt(0) }
                     if ($window.Count -ge 2) {
                         $sr = $window.ToArray() | Sort-Object; $n = $sr.Count
                         $diffs = for ($i=1;$i -lt $window.Count;$i++) { [Math]::Abs($window[$i] - $window[$i-1]) }
@@ -1261,7 +1298,8 @@ function Start-WinJitterLabGui {
                     }
                 } else { $S.Lost++ }
             } catch { $S.Lost++ }
-            Start-Sleep -Milliseconds 50
+            $remainMs = [int](16 - $frameSw.Elapsed.TotalMilliseconds)
+            if ($remainMs -gt 1) { Start-Sleep -Milliseconds $remainMs }
         }
         $S.Phase   = 'IDLE - Monitor stopped'
         $S.Running = $false
@@ -1342,10 +1380,49 @@ function Start-WinJitterLabGui {
         if ($nic) { $state.NicText = "$($nic.Name) ($($nic.LinkSpeed))"; $state.LinkSpeed = [string]$nic.LinkSpeed }
     })
 
-    # --- 100ms WPF DispatcherTimer: Live Redraw Engine ---
+    # --- Pre-allocate Smooth 60Hz Cloudflare-Style Chart Visuals (Zero GC Churn) ---
+    $canvas = $ctl.ChartCanvas
+    $gridLines = @(); $gridLabels = @()
+    for ($g = 0; $g -le 4; $g++) {
+        $ln = New-Object Windows.Shapes.Line
+        $ln.Stroke = $brushConv.ConvertFrom('#1C2B47'); $ln.StrokeThickness = 1
+        $ln.StrokeDashArray = New-Object Windows.Media.DoubleCollection @(3, 4)
+        [void]$canvas.Children.Add($ln)
+        $gridLines += $ln
+
+        $lbl = New-Object Windows.Controls.TextBlock
+        $lbl.FontSize = 9.5; $lbl.FontFamily = New-Object Windows.Media.FontFamily('Consolas')
+        $lbl.Foreground = $brushConv.ConvertFrom('#64748B')
+        [void]$canvas.Children.Add($lbl)
+        $gridLabels += $lbl
+    }
+
+    # Subtle vertical gradient fills under Ping & Jitter lines
+    $pingFillBrush = New-Object Windows.Media.LinearGradientBrush
+    $pingFillBrush.StartPoint = New-Object Windows.Point(0, 0); $pingFillBrush.EndPoint = New-Object Windows.Point(0, 1)
+    [void]$pingFillBrush.GradientStops.Add((New-Object Windows.Media.GradientStop ([Windows.Media.Color]::FromArgb(62, 56, 189, 248), 0.0)))
+    [void]$pingFillBrush.GradientStops.Add((New-Object Windows.Media.GradientStop ([Windows.Media.Color]::FromArgb(0,  56, 189, 248), 1.0)))
+
+    $jitFillBrush = New-Object Windows.Media.LinearGradientBrush
+    $jitFillBrush.StartPoint = New-Object Windows.Point(0, 0); $jitFillBrush.EndPoint = New-Object Windows.Point(0, 1)
+    [void]$jitFillBrush.GradientStops.Add((New-Object Windows.Media.GradientStop ([Windows.Media.Color]::FromArgb(42, 251, 146, 60), 0.0)))
+    [void]$jitFillBrush.GradientStops.Add((New-Object Windows.Media.GradientStop ([Windows.Media.Color]::FromArgb(0,  251, 146, 60), 1.0)))
+
+    $pingArea = New-Object Windows.Shapes.Polygon;  $pingArea.Fill = $pingFillBrush
+    $jitArea  = New-Object Windows.Shapes.Polygon;  $jitArea.Fill  = $jitFillBrush
+    $jitLine  = New-Object Windows.Shapes.Polyline; $jitLine.Stroke  = $brushConv.ConvertFrom('#FB923C'); $jitLine.StrokeThickness  = 1.9; $jitLine.StrokeLineJoin  = 'Round'
+    $pingLine = New-Object Windows.Shapes.Polyline; $pingLine.Stroke = $brushConv.ConvertFrom('#38BDF8'); $pingLine.StrokeThickness = 2.4; $pingLine.StrokeLineJoin = 'Round'
+
+    $pingDot = New-Object Windows.Shapes.Ellipse; $pingDot.Width = 7; $pingDot.Height = 7; $pingDot.Fill = $brushConv.ConvertFrom('#38BDF8'); $pingDot.Visibility = 'Collapsed'
+    $jitDot  = New-Object Windows.Shapes.Ellipse; $jitDot.Width  = 6; $jitDot.Height  = 6; $jitDot.Fill  = $brushConv.ConvertFrom('#FB923C'); $jitDot.Visibility  = 'Collapsed'
+
+    foreach ($el in @($pingArea, $jitArea, $jitLine, $pingLine, $jitDot, $pingDot)) { [void]$canvas.Children.Add($el) }
+
+    # --- 60Hz (16ms) WPF DispatcherTimer: Smooth Live Redraw Engine ---
     $timer = New-Object System.Windows.Threading.DispatcherTimer
-    $timer.Interval = [TimeSpan]::FromMilliseconds(100)
+    $timer.Interval = [TimeSpan]::FromMilliseconds(16)
     $serversPopulated = $false
+    $dispDl = 0.0; $dispUl = 0.0; $smoothYMax = 20.0
 
     $timer.Add_Tick({
         $ctl.TxtPublicIp.Text = $state.PublicIp
@@ -1374,12 +1451,16 @@ function Start-WinJitterLabGui {
             $serversPopulated = $false
         }
 
-        # Speed cards
-        $ctl.TxtDlMbps.Text  = ("{0:F1}" -f $state.DlMbps)
-        $ctl.BarDl.Value     = [Math]::Min(1200, [Math]::Max(0, $state.DlMbps))
+        # Smooth 60Hz interpolated speed readouts
+        $dispDl = $dispDl + ($state.DlMbps - $dispDl) * 0.22
+        $dispUl = $dispUl + ($state.UlMbps - $dispUl) * 0.22
+        if ([Math]::Abs($dispDl) -lt 0.05) { $dispDl = 0.0 }
+        if ([Math]::Abs($dispUl) -lt 0.05) { $dispUl = 0.0 }
+        $ctl.TxtDlMbps.Text  = ("{0:F1}" -f $dispDl)
+        $ctl.BarDl.Value     = [Math]::Min(1200, [Math]::Max(0, $dispDl))
         $ctl.TxtDlBloat.Text = $state.DlBloatText
-        $ctl.TxtUlMbps.Text  = ("{0:F1}" -f $state.UlMbps)
-        $ctl.BarUl.Value     = [Math]::Min(1200, [Math]::Max(0, $state.UlMbps))
+        $ctl.TxtUlMbps.Text  = ("{0:F1}" -f $dispUl)
+        $ctl.BarUl.Value     = [Math]::Min(1200, [Math]::Max(0, $dispUl))
         $ctl.TxtUlBloat.Text = $state.UlBloatText
 
         # Ping & Jitter card
@@ -1400,8 +1481,8 @@ function Start-WinJitterLabGui {
         $ctl.TxtTargetLabel.Text = "Target: $($state.TargetName)"
 
         # Grade Badge
-        $ctl.TxtGrade.Text       = $state.Grade
-        $ctl.TxtGrade.Foreground = $brushConv.ConvertFrom($state.GradeColor)
+        $ctl.TxtGrade.Text        = $state.Grade
+        $ctl.TxtGrade.Foreground  = $brushConv.ConvertFrom($state.GradeColor)
         $ctl.GradeBox.BorderBrush = $brushConv.ConvertFrom($state.GradeColor)
 
         # Verdict & Footer
@@ -1410,75 +1491,86 @@ function Start-WinJitterLabGui {
 
         # Button labels
         if ($state.Running) {
-            $ctl.BtnFullTest.Content = if ($state.Mode -eq 'FULL') { 'Stop Test' } else { 'Start Full Test' }
-            $ctl.BtnLiveMon.Content  = if ($state.Mode -eq 'MONITOR') { 'Stop Monitor' } else { 'Live 20Hz Monitor' }
+            $ctl.BtnFullTest.Content   = if ($state.Mode -eq 'FULL') { 'Stop Test' } else { 'Start Full Test' }
+            $ctl.BtnLiveMon.Content    = if ($state.Mode -eq 'MONITOR') { 'Stop Monitor' } else { 'Live 60Hz Monitor' }
             $ctl.BtnOneClick.IsEnabled = $false
             $ctl.BtnToggle1G.IsEnabled = $false
             $ctl.BtnRevert.IsEnabled   = $false
         } else {
-            $ctl.BtnFullTest.Content = 'Start Full Test'
-            $ctl.BtnLiveMon.Content  = 'Live 20Hz Monitor'
+            $ctl.BtnFullTest.Content   = 'Start Full Test'
+            $ctl.BtnLiveMon.Content    = 'Live 60Hz Monitor'
             $ctl.BtnOneClick.IsEnabled = $true
             $ctl.BtnToggle1G.IsEnabled = $true
             $ctl.BtnRevert.IsEnabled   = $true
         }
 
-        # --- Redraw Live Oscilloscope Canvas ---
-        $canvas = $ctl.ChartCanvas
+        # --- Redraw 60Hz Smooth Line + Gradient Area Telemetry ---
         $w = $canvas.ActualWidth; $h = $canvas.ActualHeight
         if ($w -gt 40 -and $h -gt 40) {
-            $canvas.Children.Clear()
             $pings = @($state.PingHistory.ToArray())
             $jits  = @($state.JitterHistory.ToArray())
 
-            $maxVal = 20.0
-            foreach ($v in $pings) { if ($v -gt $maxVal) { $maxVal = $v } }
-            $yMax = [Math]::Ceiling($maxVal / 10.0) * 10.0
-            $ctl.TxtChartScale.Text = "Scale: 0-$([int]$yMax) ms"
+            $peak = 16.0
+            foreach ($v in $pings) { if ($v -gt $peak) { $peak = $v } }
+            foreach ($v in $jits)  { if ($v -gt $peak) { $peak = $v } }
+            $targetYMax = [Math]::Ceiling(($peak * 1.15) / 5.0) * 5.0
+            $smoothYMax = $smoothYMax + ($targetYMax - $smoothYMax) * 0.15
+            $yMax = [Math]::Max(10.0, $smoothYMax)
+            $ctl.TxtChartScale.Text = "Scale: 0-$([int][Math]::Round($yMax)) ms"
 
-            # Horizontal grid lines (4 intervals)
+            $padL = 44.0; $padR = 12.0; $padT = 10.0; $padB = 10.0
+            $plotW = [Math]::Max(10.0, $w - $padL - $padR)
+            $plotH = [Math]::Max(10.0, $h - $padT - $padB)
+            $baseY = $padT + $plotH
+
             for ($g = 0; $g -le 4; $g++) {
-                $y = $h - ($g / 4.0) * ($h - 16) - 8
-                $ln = New-Object Windows.Shapes.Line
-                $ln.X1 = 0; $ln.X2 = $w; $ln.Y1 = $y; $ln.Y2 = $y
-                $ln.Stroke = $brushConv.ConvertFrom('#1E293B'); $ln.StrokeThickness = 1
-                [void]$canvas.Children.Add($ln)
-
-                $lbl = New-Object Windows.Controls.TextBlock
-                $lbl.Text = "$([int]($yMax * $g / 4)) ms"
-                $lbl.FontSize = 9.5; $lbl.Foreground = $brushConv.ConvertFrom('#475569')
-                [Windows.Controls.Canvas]::SetLeft($lbl, 6)
-                [Windows.Controls.Canvas]::SetTop($lbl, $y - 13)
-                [void]$canvas.Children.Add($lbl)
+                $y = $baseY - ($g / 4.0) * $plotH
+                $gridLines[$g].X1 = $padL; $gridLines[$g].X2 = $w - $padR
+                $gridLines[$g].Y1 = $y;    $gridLines[$g].Y2 = $y
+                $gridLabels[$g].Text = ("{0,3}ms" -f [int][Math]::Round($yMax * $g / 4.0))
+                [Windows.Controls.Canvas]::SetLeft($gridLabels[$g], 4)
+                [Windows.Controls.Canvas]::SetTop($gridLabels[$g], $y - 7)
             }
 
             if ($pings.Count -ge 2) {
-                $stepX = ($w - 16) / 119.0
-                # Jitter bars (amber/rose)
-                for ($i = 0; $i -lt $jits.Count; $i++) {
-                    $jv = [double]$jits[$i]
-                    if ($jv -gt 0.2) {
-                        $x  = 8 + ($i * $stepX)
-                        $bh = [Math]::Min($h - 16, ($jv / $yMax) * ($h - 16))
-                        $bar = New-Object Windows.Shapes.Line
-                        $bar.X1 = $x; $bar.X2 = $x; $bar.Y1 = $h - 8; $bar.Y2 = ($h - 8) - $bh
-                        $bar.Stroke = $brushConv.ConvertFrom($(if ($jv -gt 10) { '#F43F5E' } else { '#F59E0B' }))
-                        $bar.StrokeThickness = 2.2; $bar.Opacity = 0.55
-                        [void]$canvas.Children.Add($bar)
-                    }
-                }
-                # Ping Polyline (neon cyan)
-                $poly = New-Object Windows.Shapes.Polyline
-                $poly.Stroke = $brushConv.ConvertFrom('#22D3EE')
-                $poly.StrokeThickness = 2.2
-                $pts = New-Object Windows.Media.PointCollection
+                $stepX = $plotW / 179.0
+                $pLinePts = New-Object Windows.Media.PointCollection
+                $pAreaPts = New-Object Windows.Media.PointCollection
+                $jLinePts = New-Object Windows.Media.PointCollection
+                $jAreaPts = New-Object Windows.Media.PointCollection
+
+                $pAreaPts.Add((New-Object Windows.Point($padL, $baseY)))
+                $jAreaPts.Add((New-Object Windows.Point($padL, $baseY)))
+                $lastX = $padL; $lastPy = $baseY; $lastJy = $baseY
+
                 for ($i = 0; $i -lt $pings.Count; $i++) {
-                    $x = 8 + ($i * $stepX)
-                    $y = ($h - 8) - (([Math]::Min($yMax, [double]$pings[$i]) / $yMax) * ($h - 16))
-                    $pts.Add((New-Object Windows.Point($x, $y)))
+                    $x  = $padL + ($i * $stepX)
+                    $pv = [Math]::Min($yMax, [Math]::Max(0.0, [double]$pings[$i]))
+                    $py = $baseY - (($pv / $yMax) * $plotH)
+                    $ptP = New-Object Windows.Point($x, $py)
+                    $pLinePts.Add($ptP); $pAreaPts.Add($ptP)
+
+                    $jv = if ($i -lt $jits.Count) { [Math]::Min($yMax, [Math]::Max(0.0, [double]$jits[$i])) } else { 0.0 }
+                    $jy = $baseY - (($jv / $yMax) * $plotH)
+                    $ptJ = New-Object Windows.Point($x, $jy)
+                    $jLinePts.Add($ptJ); $jAreaPts.Add($ptJ)
+                    $lastX = $x; $lastPy = $py; $lastJy = $jy
                 }
-                $poly.Points = $pts
-                [void]$canvas.Children.Add($poly)
+                $pAreaPts.Add((New-Object Windows.Point($lastX, $baseY)))
+                $jAreaPts.Add((New-Object Windows.Point($lastX, $baseY)))
+
+                $pingLine.Points = $pLinePts; $pingArea.Points = $pAreaPts
+                $jitLine.Points  = $jLinePts; $jitArea.Points  = $jAreaPts
+
+                $pingDot.Visibility = 'Visible'; $jitDot.Visibility = 'Visible'
+                [Windows.Controls.Canvas]::SetLeft($pingDot, $lastX - 3.5); [Windows.Controls.Canvas]::SetTop($pingDot, $lastPy - 3.5)
+                [Windows.Controls.Canvas]::SetLeft($jitDot,  $lastX - 3.0); [Windows.Controls.Canvas]::SetTop($jitDot,  $lastJy - 3.0)
+            } else {
+                $pingLine.Points = New-Object Windows.Media.PointCollection
+                $pingArea.Points = New-Object Windows.Media.PointCollection
+                $jitLine.Points  = New-Object Windows.Media.PointCollection
+                $jitArea.Points  = New-Object Windows.Media.PointCollection
+                $pingDot.Visibility = 'Collapsed'; $jitDot.Visibility = 'Collapsed'
             }
         }
     })
