@@ -1437,7 +1437,7 @@ $script:CustomizeXaml = @"
                     <TextBlock Text="Fast low-latency DNS on Ethernet (uncheck if you use Pi-hole, NextDNS, or custom ISP DNS)." Style="{StaticResource OptSub}"/>
 
                     <CheckBox x:Name="OptLockLink1Gbps" Content="Negotiate 1.0 Gbps Full Duplex (Lower Jitter &amp; Bufferbloat on 2.5GbE+ NICs)" Style="{StaticResource OptChk}"/>
-                    <TextBlock Text="Checked by default. Caps 2.5GbE+ Ethernet ports to 1.0 Gbps Full Duplex to tame bursty router/ISP queuing and lower loaded jitter even on faster plans (auto-skipped on &lt;=1G NICs; 100% restored on Restore)." Style="{StaticResource OptSub}" Margin="22,0,0,2"/>
+                    <TextBlock Text="Checked by default. Caps 2.5GbE+ Ethernet ports to 1.0 Gbps Full Duplex to tame bursty router/ISP queuing and lower loaded jitter. Disable for &gt;1 Gbps internet speed - test your bufferbloat with this option ON vs OFF (recommended). Auto-skipped on &lt;=1G NICs; 100% restored on Restore." Style="{StaticResource OptSub}" Margin="22,0,0,2"/>
                 </StackPanel>
             </ScrollViewer>
         </Border>
