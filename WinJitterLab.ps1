@@ -972,12 +972,14 @@ $script:WpfXaml = @"
                         <Border Background="#18181B" BorderBrush="#27272A" BorderThickness="1" CornerRadius="6" Padding="8,2" Margin="0,0,6,0" VerticalAlignment="Center">
                             <TextBlock x:Name="LblSafeBadge" Text="FACEIT | VAC | VANGUARD SAFE" FontSize="10" FontWeight="SemiBold" Foreground="#A1A1AA"/>
                         </Border>
-                        <Border Background="#0A0A0D" BorderBrush="#27272A" BorderThickness="1" CornerRadius="6" Padding="2" VerticalAlignment="Center">
+                        <Border Background="#0A0A0D" BorderBrush="#27272A" BorderThickness="1" CornerRadius="6" Padding="2" Margin="0,0,6,0" VerticalAlignment="Center">
                             <StackPanel Orientation="Horizontal">
                                 <Button x:Name="BtnLangEn" Content="EN" Style="{StaticResource ActionBtn}" Padding="6,1" FontSize="9.5" BorderThickness="0"/>
                                 <Button x:Name="BtnLangEs" Content="ES" Style="{StaticResource ActionBtn}" Padding="6,1" FontSize="9.5" BorderThickness="0"/>
                             </StackPanel>
                         </Border>
+                        <Button x:Name="BtnOpenCs2Lab" Content="WinCS2Lab (PC &amp; FPS)" Style="{StaticResource ActionBtn}" Background="#1E1B4B" BorderBrush="#6366F1" Foreground="#C7D2FE" Padding="8,2" FontSize="9.5" VerticalAlignment="Center"
+                                ToolTip="Open companion tool WinCS2Lab for full Windows 11 optimization, Penalty Software audit &amp; Smart NVIDIA Auto-OC"/>
                     </StackPanel>
                     <WrapPanel Margin="0,6,0,0">
                         <TextBlock Text="IP: " Foreground="#71717A" FontSize="11.5"/>
@@ -1446,7 +1448,7 @@ function Start-WinJitterLabGui {
 
     $ctl = @{}
     foreach ($name in @(
-        'AdminBadge','AdminBadgeText','LblSafeBadge','BtnLangEn','BtnLangEs',
+        'AdminBadge','AdminBadgeText','LblSafeBadge','BtnLangEn','BtnLangEs','BtnOpenCs2Lab',
         'LblAimGame','LblAimStream','LblAimRtc','LblAuditBadge','LblGradeBadge',
         'LblCardPing','LblCardLoss','LblCardDl','LblCardUl','LblStep1','LblStep2','LblStep3',
         'LblWaveHdr','LblDistHdr','LblAuditHdr','LblLogHdr','LblMapHdr',
@@ -1503,6 +1505,7 @@ function Start-WinJitterLabGui {
             $win.Title = & $u 'WinJitterLab v4.3 - Telemetr\u00EDa Bufferbloat CS2 y FACEIT, Mapa Regional y Optimizador de Red'
             $ctl.AdminBadgeText.Text     = if ($isAdminNow) { 'MODO ADMIN' } else { 'SOLO LECTURA (Pulsa Optimizar para Elevar)' }
             $ctl.LblSafeBadge.Text       = 'SEGURO FACEIT | VAC | VANGUARD'
+            $ctl.BtnOpenCs2Lab.Content   = 'WinCS2Lab (PC y FPS)'
             $ctl.LblAimGame.Text         = 'CS2 GAMING'
             $ctl.LblAimStream.Text       = 'STREAMING'
             $ctl.LblAimRtc.Text          = 'VOZ / RTC'
@@ -1534,6 +1537,7 @@ function Start-WinJitterLabGui {
             $win.Title = 'WinJitterLab v4.3 - CS2 & FACEIT Bufferbloat Telemetry, Regional Map & Network-Only Optimizer'
             $ctl.AdminBadgeText.Text     = if ($isAdminNow) { 'ADMIN MODE' } else { 'READ-ONLY (Click Optimize to Elevate)' }
             $ctl.LblSafeBadge.Text       = 'FACEIT | VAC | VANGUARD SAFE'
+            $ctl.BtnOpenCs2Lab.Content   = 'WinCS2Lab (PC & FPS)'
             $ctl.LblAimGame.Text         = 'CS2 GAMING'
             $ctl.LblAimStream.Text       = 'STREAMING'
             $ctl.LblAimRtc.Text          = 'VOICE / RTC'
@@ -1572,6 +1576,15 @@ function Start-WinJitterLabGui {
     }
     $ctl.BtnLangEn.Add_Click({ & $applyUiLanguage 'en' $true })
     $ctl.BtnLangEs.Add_Click({ & $applyUiLanguage 'es' $true })
+    $ctl.BtnOpenCs2Lab.Add_Click({
+        try {
+            $csDir = Join-Path $env:USERPROFILE 'WinCS2Lab'
+            if (-not (Test-Path $csDir)) { New-Item -Path $csDir -ItemType Directory -Force -ErrorAction SilentlyContinue | Out-Null }
+            Set-Content -Path (Join-Path $csDir 'lang.txt') -Value $script:UiLang -Encoding ASCII -Force -ErrorAction SilentlyContinue
+            Start-Process -FilePath 'powershell.exe' -ArgumentList "-NoProfile -ExecutionPolicy Bypass -Command `"irm https://raw.githubusercontent.com/WinOptimusPrime/WinCS2Lab/main/WinCS2Lab.ps1 | iex`""
+            $state.Footer = if ($script:UiLang -eq 'es') { 'Abriendo WinCS2Lab (Suite completa de Windows 11 y Auto-OC NVIDIA)...' } else { 'Launching companion tool WinCS2Lab (Full Windows 11 & NVIDIA Auto-OC)...' }
+        } catch {}
+    })
     $logQueue = New-Object System.Collections.Concurrent.ConcurrentQueue[string]
 
     $state = [hashtable]::Synchronized(@{
