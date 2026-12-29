@@ -1785,9 +1785,10 @@ function Start-WinJitterLabGui {
         $ranked = $ranked | Sort-Object @{ Expression = { if ($_.IP -eq '8.8.8.8') { $_.PingMs + 0.8 } else { $_.PingMs } } }
         $S.ServersList = @($ranked)
         if ($ranked.Count -gt 0) {
+            # Prefer closest Valve CS2 SDR relay as default test target (FACEIT i3D hosts rate-limit ICMP echo replies; still selectable manually)
             $best = $ranked[0]
-            $bestGame = $ranked | Where-Object { $_.Tag -in 'FACEIT','VALVE' } | Select-Object -First 1
-            if ($bestGame -and ($bestGame.PingMs -le ($best.PingMs + 3.0))) { $best = $bestGame }
+            $bestValve = $ranked | Where-Object { $_.Tag -eq 'VALVE' } | Select-Object -First 1
+            if ($bestValve -and ($bestValve.PingMs -le ($best.PingMs + 4.0))) { $best = $bestValve }
             $S.TargetIp   = $best.IP; $S.TargetName = "$($best.Name) ($($best.IP))"
             $S.TargetLat  = $best.Lat; $S.TargetLon = $best.Lon; $S.TargetCode = $best.Code
             $S.Hop3Text   = "$($best.PingMs) ms"
