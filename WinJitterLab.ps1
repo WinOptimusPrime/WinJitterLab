@@ -367,6 +367,7 @@ function Save-BaselineOnce([string]$NicName) {
     }
     $inet  = Get-NetTCPSetting -SettingName 'Internet' -ErrorAction SilentlyContinue
     $inetC = Get-NetTCPSetting -SettingName 'InternetCustom' -ErrorAction SilentlyContinue
+    $offGl = Get-NetOffloadGlobalSetting -ErrorAction SilentlyContinue
     $tcpGl = (netsh int tcp show global) -join "`n"
     $udpGl = (netsh int udp show global) -join "`n"
     $pacingMatch = [regex]::Match($tcpGl, 'Pacing Profile\s*:\s*(\S+)')
@@ -422,6 +423,7 @@ function Save-BaselineOnce([string]$NicName) {
         TcpRsc                   = if ($rscMatch.Success)    { $rscMatch.Groups[1].Value } else { 'enabled' }
         UdpUro                   = if ($uroMatch.Success)    { $uroMatch.Groups[1].Value } else { 'enabled' }
         UdpUso                   = if ($usoMatch.Success)    { $usoMatch.Groups[1].Value } else { 'enabled' }
+        PacketCoalescingFilter   = if ($offGl) { [string]$offGl.PacketCoalescingFilter } else { 'Enabled' }
         AfdFastSend              = if ($afdProps   -and $null -ne $afdProps.FastSendDatagramThreshold) { $afdProps.FastSendDatagramThreshold } else { $null }
         AfdFastCopy              = if ($afdProps   -and $null -ne $afdProps.FastCopyReceiveThreshold)  { $afdProps.FastCopyReceiveThreshold } else { $null }
         MmcssNetThrottle         = if ($mmcssProps -and $null -ne $mmcssProps.NetworkThrottlingIndex)  { $mmcssProps.NetworkThrottlingIndex } else { $null }
@@ -588,11 +590,12 @@ function Invoke-OneClickOptimizeAction(
     $disableKeywords = @(
         '*InterruptModeration','ITR','*FlowControl','*EEE','EEELinkAdvertisement','AdvancedEEE',
         'EnableGreenEthernet','GreenEthernet','GigaLite','PowerSavingMode','UltraLowPowerMode','ULPMode',
-        'ReduceSpeedOnPowerDown','PowerDownPll','*LsoV2IPv4','*LsoV2IPv6','*RscIPv4','*RscIPv6',
+        'ReduceSpeedOnPowerDown','PowerDownPll','DMACoalescing','AdaptiveIFS','AutoDisableGigabit',
+        'EnableConnectedPowerGating','EnableDynamicPowerGating','*LsoV2IPv4','*LsoV2IPv6','*RscIPv4','*RscIPv6',
         '*PMARPOffload','*PMNSOffload','*WakeOnMagicPacket','WakeOnMagicPacket','*WakeOnPattern','WakeOnPattern',
-        'S5WakeOnLan','EnablePME','WakeOnLink'
+        'S5WakeOnLan','WakeFromS5','ModernStandbyWoLMagicPacket','EnablePME','WakeOnLink'
     )
-    $disableNameRegex = 'Interrupt Moderation|Flow Control|Energy.?Efficient|Advanced EEE|Green Ethernet|Gigabit Lite|Power Saving|Ultra Low Power|Reduce Speed On Power|Large Send Offload|Segment Coalescing|ARP Offload|NS Offload|Wake on Magic|Wake on Pattern|Shutdown Wake|Wake on Link'
+    $disableNameRegex = 'Interrupt Moderation|Flow Control|Energy.?Efficient|Advanced EEE|Green Ethernet|Gigabit Lite|Power Saving|Ultra Low Power|Reduce Speed On Power|DMA Coalescing|Adaptive Inter-Frame|Connected Power Gating|Dynamic Power Gating|Auto Disable Gigabit|Large Send Offload|Segment Coalescing|ARP Offload|NS Offload|Wake on Magic|Wake on Pattern|Shutdown Wake|Wake on Link'
     $checksumKeywords = @('*IPChecksumOffloadIPv4','*TCPChecksumOffloadIPv4','*TCPChecksumOffloadIPv6','*UDPChecksumOffloadIPv4','*UDPChecksumOffloadIPv6')
 
     $existing = Get-NetAdapterAdvancedProperty -Name $nic.Name -ErrorAction SilentlyContinue
@@ -675,14 +678,16 @@ function Invoke-OneClickOptimizeAction(
     }
 
     if ($opt.UdpAfdMmcss) {
-        Write-AppLog "Applying network-only OS stack: UDP URO/USO off, TCP RSS on/RSC off, Update P2P off, NetBIOS off & network throttling/AFD/TcpNoDelay..." $LogQueue
+        Write-AppLog "Applying network-only OS stack: UDP URO/USO off, Packet Coalescing off, TCP RSS on/RSC off, Update P2P off, NetBIOS off & network throttling/AFD/TcpNoDelay..." $LogQueue
         netsh int tcp set global rss=enabled | Out-Null
+        netsh int tcp set heuristics disabled | Out-Null
         netsh int tcp set global rsc=disabled | Out-Null
         netsh int udp set global uro=disabled | Out-Null
         netsh int udp set global uso=disabled | Out-Null
         netsh int teredo set state disabled | Out-Null
         netsh int isatap set state disabled | Out-Null
         netsh int 6to4 set state disabled | Out-Null
+        Set-NetOffloadGlobalSetting -PacketCoalescingFilter Disabled -ErrorAction SilentlyContinue
 
         if ($guid) {
             # Low/minimal impact, PC-dependent: disables Nagle/delayed ACK on TCP flows (CS2 gameplay uses UDP; only affects TCP apps)
@@ -787,6 +792,8 @@ function Invoke-RestoreSavedDefaultsAction([object]$LogQueue = $null) {
     netsh int teredo set state default | Out-Null
     netsh int isatap set state default | Out-Null
     netsh int 6to4 set state default | Out-Null
+    $pcf = if ($bak.PacketCoalescingFilter) { [string]$bak.PacketCoalescingFilter } else { 'Enabled' }
+    Set-NetOffloadGlobalSetting -PacketCoalescingFilter $pcf -ErrorAction SilentlyContinue
 
     $guid = if ($bak.InterfaceGuid) { [string]$bak.InterfaceGuid } else { $null }
     $nicRegPath = Get-NicClassRegPath -InterfaceGuid $guid
