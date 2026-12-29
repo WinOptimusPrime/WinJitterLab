@@ -297,7 +297,7 @@
       <div class="logo">
         <div class="logo-mark">JL</div>
         WinJitterLab
-        <span class="ver-pill">v4.2</span>
+        <span class="ver-pill">v4.3</span>
       </div>
       <div class="nav-links">
         <a href="#plots" class="hide-sm">Ping Plots</a>
@@ -355,13 +355,13 @@
         <div class="app-frame">
           <div class="app-titlebar">
             <div class="dots"><span class="dot"></span><span class="dot"></span><span class="dot"></span></div>
-            <span>WinJitterLab v4.2 — CS2 &amp; FACEIT Bufferbloat Telemetry, Regional Map &amp; Network-Only Optimizer</span>
+            <span>WinJitterLab v4.3 — CS2 &amp; FACEIT Bufferbloat Telemetry, Regional Map &amp; Network-Only Optimizer</span>
             <span style="color:#34D399;">ADMIN MODE</span>
           </div>
           <div class="app-body">
             <div class="mock-head">
               <div>
-                <div style="font-weight:800;font-size:1rem;">WinJitterLab <span style="color:#818CF8;font-size:0.78rem;">v4.2</span></div>
+                <div style="font-weight:800;font-size:1rem;">WinJitterLab <span style="color:#818CF8;font-size:0.78rem;">v4.3</span></div>
                 <div style="font-size:0.73rem;color:#71717A;font-family:var(--mono);margin-top:2px;">Target: Valve CS2 Amsterdam (155.133.248.34) &middot; 5Hz Rate-Limit-Safe ICMP &middot; FACEIT / VAC / Vanguard Safe</div>
               </div>
               <div class="badges-row">
@@ -619,7 +619,7 @@
           <h3>Works on Any Wired Ethernet Adapter (Any Name or Vendor)</h3>
           <ul>
             <li>Auto-detects Realtek, Intel I219/I225/I226, Killer, Marvell &amp; Broadcom NICs dynamically</li>
-            <li>Sets <code>TX/RX = 512</code>, disables Interrupt Moderation, Flow Control, EEE, Green Ethernet, LSOv2, RSC, ARP/NS, WoL &amp; <code>ms_pacer</code> while keeping HW Checksums ON</li>
+            <li>Sets <code>TX/RX = 512</code>, enables hardware-safe NIC PCI MSI Mode &amp; High IRQ Priority, disables Interrupt Moderation, Flow Control, EEE, Green Ethernet, LSOv2, RSC, ARP/NS, WoL &amp; <code>ms_pacer</code> while keeping HW Checksums ON</li>
             <li>Enables Safe <code>BBRv2</code> + <code>pacingprofile=always</code> with IPv4/IPv6 <code>loopbacklargemtu=disable</code> first + <strong>6 live loopback tests &amp; auto-rollback</strong></li>
           </ul>
         </div>
@@ -629,8 +629,8 @@
           <h3>Full Pre-Change Machine Snapshot &amp; 1-Click Rollback</h3>
           <ul>
             <li>Locale-independent <strong>Live 9-Point Network Auditor</strong> scores your network stack (`0-100%`) before and after optimization</li>
-            <li>Scans &amp; preserves every original adapter property, binding, DNS, TCP/UDP &amp; registry value into <code>original_machine_defaults.json</code> before changing anything</li>
-            <li><strong>Restore</strong> puts every single setting right back to your machine's exact original state</li>
+            <li>Scans &amp; preserves every original adapter property, binding, DNS, TCP/UDP &amp; network-registry value into <code>original_machine_defaults.json</code> before changing anything</li>
+            <li><strong>Restore</strong> puts every single network setting right back to your machine's exact original state (never touches unrelated CPU/GPU/power-plan settings)</li>
           </ul>
         </div>
       </div>
