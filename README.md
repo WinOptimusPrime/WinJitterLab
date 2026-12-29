@@ -29,7 +29,7 @@ irm https://raw.githubusercontent.com/WinOptimusPrime/WinJitterLab/main/WinJitte
 
 ## Honest Expectations — Enthusiast Fine-Tuning, Not Magic
 
-A healthy modern Windows 11 PC on wired Ethernet already runs well out of the box. **WinJitterLab is NOT a magic "0 ms ping" fix and will not radically transform a clean system or replace an OpenWrt CAKE / FQ-CoDel SQM router for multi-device household bufferbloat.**
+A clean Windows 11 PC on wired Ethernet already performs well at idle, though real-world setups with default NIC power-saving/coalescing, background Windows Update P2P uploads, or over-provisioned multi-gig ISP BNGs often suffer avoidable jitter spikes. **WinJitterLab is NOT a magic "0 ms ping" fix and will not replace an OpenWrt CAKE / FQ-CoDel SQM router for multi-device household bufferbloat.**
 
 Instead, it is designed for **enthusiasts looking for transparent telemetry and incremental, PC-dependent consistency gains**:
 - **Measure first, tweak second:** Benchmark your real unloaded ping/jitter, loaded download/upload bufferbloat, router vs. ISP hop latency, and live FACEIT / Valve CS2 server routes before changing anything.
