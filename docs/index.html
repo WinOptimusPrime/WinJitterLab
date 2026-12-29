@@ -698,6 +698,45 @@
       </div>
     </section>
 
+    <!-- Ecosystem: How WinJitterLab & WinCS2Lab Work Together -->
+    <section id="ecosystem">
+      <div class="sec-eyebrow" style="color:var(--accent-soft);" data-i18n="eco_eyebrow">TWO TOOLS, ONE CS2 ECOSYSTEM</div>
+      <h2 data-i18n="eco_h2">How WinJitterLab &amp; WinCS2Lab complement each other</h2>
+      <p class="sec-desc" data-i18n-html="eco_desc"><strong>WinJitterLab</strong> handles real-time 60Hz ping/jitter telemetry, 3-phase bufferbloat testing, FACEIT/Valve relay mapping, and strictly network-only tuning. Pair it with <strong>WinCS2Lab</strong> to optimize the rest of your PC (Windows 11 footprint, Steam WebView, PCIe MSI, Penalty Software &amp; Smart NVIDIA Auto-OC) with zero conflicts.</p>
+
+      <div class="bento">
+        <div class="b-card span-6" style="border-color:rgba(56,189,248,0.38);">
+          <div class="b-tag"><i></i><span data-i18n="eco1_tag">THIS TOOL · LIVE TELEMETRY &amp; NETWORK-ONLY</span></div>
+          <h3 data-i18n="eco1_h3">WinJitterLab — Measure, Diagnose &amp; Tune Network</h3>
+          <ul data-i18n-html="eco1_ul">
+            <li>Benchmarks real <strong>Unloaded &rarr; Download &rarr; Upload</strong> ping, jitter, P95 spread &amp; packet loss before and after optimizing</li>
+            <li>Maps <strong>22 live FACEIT &amp; Valve CS2 relays</strong>, detects PON fiber DBA and over-provisioned ~1G ISP BNG download bloat</li>
+            <li>Strictly network-only: its <code>Restore</code> button reverts only network settings and never alters your CPU, GPU, or Windows tweaks</li>
+          </ul>
+        </div>
+
+        <div class="b-card span-6" style="border-color:rgba(99,102,241,0.38);">
+          <div class="b-tag green"><i style="background:#818CF8;"></i><span data-i18n="eco2_tag">COMPANION TOOL · FULL WINDOWS 11 &amp; GPU AUTO-OC</span></div>
+          <h3 data-i18n="eco2_h3">WinCS2Lab — FPS, 1% Lows, Debloat &amp; NVIDIA Auto-OC</h3>
+          <ul data-i18n-html="eco2_ul">
+            <li>Optimizes AMD X3D / Intel Hybrid power, NVMe/USB/PCIe MSI Mode, Display MPO + HAGS + VRR, Steam WebView, 30 services &amp; 54 background tasks</li>
+            <li>Detects installed FPS-draining third-party apps (<code>Penalty Software</code>) &amp; applies stock-voltage NVIDIA Auto-OC (0% polling)</li>
+            <li><strong>100% network parity:</strong> Shares WinJitterLab's exact network stack &amp; includes a built-in launcher to open WinJitterLab in 1 click</li>
+          </ul>
+          <div style="margin-top:14px;display:flex;gap:10px;flex-wrap:wrap;">
+            <a href="https://winoptimusprime.github.io/WinCS2Lab/" target="_blank" rel="noopener" class="gh-btn" id="ecoCompanionLink" style="background:rgba(99,102,241,0.16);border-color:rgba(129,140,248,0.5);color:#E0E7FF !important;" data-i18n="eco_cta">Open WinCS2Lab (Full PC &amp; NVIDIA Auto-OC) &rarr;</a>
+          </div>
+        </div>
+      </div>
+
+      <div style="margin-top:14px;background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:14px 18px;font-size:0.87rem;color:var(--text-2);" data-i18n-html="eco_flow">
+        <strong style="color:var(--text);">Recommended 3-Step Workflow:</strong> &nbsp;
+        <strong style="color:#38BDF8;">1. Measure</strong> baseline ping &amp; bloat in WinJitterLab &nbsp;&rarr;&nbsp;
+        <strong style="color:#818CF8;">2. Optimize</strong> full PC + network in WinCS2Lab (or network-only here) &nbsp;&rarr;&nbsp;
+        <strong style="color:#34D399;">3. Verify</strong> before/after 60Hz plots &amp; FACEIT/Valve routes in WinJitterLab.
+      </div>
+    </section>
+
     <!-- FAQ -->
     <section id="faq">
       <div class="sec-eyebrow" data-i18n="faq_eyebrow">TRANSPARENCY &amp; FAQ</div>
@@ -790,6 +829,17 @@
       im_desc: 'Desglose transparente para saber exactamente qué esperar — y cuándo sigue siendo necesario un router con OpenWrt CAKE SQM.',
       th_set: 'Ajuste de Red', th_exp: 'Impacto Esperado', th_why: 'Explicación Técnica y Compromiso',
       im_tbody: '<tr><td><strong>Bypass Automático <code>1.0 Gbps</code> ISP-BNG</strong></td><td class="tier-hi">Alto (según ISP)</td><td>Solo actúa si la Prueba Completa detecta &gt;12 ms P95 de descarga en NIC 2.5G+ contra un ISP ~1G sobre-aprovisionado. Nunca toca planes reales de 2+ Gbps.</td></tr><tr><td><strong>NIC IntMod, EEE, Flow Control, LSOv2, RSC OFF + <code>TX/RX=512</code></strong></td><td class="tier-md">Pequeño / Medible</td><td>Elimina ~0.2–1.0 ms de jitter por agrupamiento y ahorro del adaptador. Ligero aumento de interrupciones CPU a 1 Gbps; Checksums hardware siguen ON.</td></tr><tr><td><strong>Win11 <code>BBRv2</code> Seguro + Pacing Kernel (<code>always</code>)</strong></td><td class="tier-md">Moderado (bajo carga)</td><td>CS2 usa UDP — BBRv2 doma el <em>tráfico TCP de fondo</em> (descargas Steam, navegador, nube) para que no sature la cola de CS2. 6 pruebas loopback + reversión automática.</td></tr><tr><td><strong><code>UDP URO/USO</code>, <code>ms_pacer</code> y Update P2P OFF</strong></td><td class="tier-md">Bajo / Consistencia</td><td>Evita agrupamiento UDP del SO, quita la cola software QoS innecesaria y bloquea subidas P2P de Windows Update en mitad de partida.</td></tr><tr><td><strong><code>TcpAckFrequency</code>, <code>TCPNoDelay</code>, <code>AFD=1500</code>, <code>NetworkThrottlingIndex</code></strong></td><td class="tier-lo">Mínimo / Según PC</td><td>Claves puramente de red mantenidas para entusiastas (opcionales en Personalizar). CS2 usa UDP (&lt;1024 B), por lo que estas claves solas no bajarán tu ping.</td></tr>',
+      eco_eyebrow: 'DOS HERRAMIENTAS, UN SOLO ECOSISTEMA CS2',
+      eco_h2: 'Cómo se compenetran WinJitterLab y WinCS2Lab',
+      eco_desc: '<strong>WinJitterLab</strong> se encarga de la telemetría 60Hz de ping/jitter, pruebas de bufferbloat en 3 fases, mapa FACEIT/Valve y ajuste estrictamente de red. Combínalo con <strong>WinCS2Lab</strong> para optimizar el resto del PC (Windows 11, Steam WebView, PCIe MSI, Apps Penalizadoras y Auto-OC NVIDIA) sin ningún conflicto.',
+      eco1_tag: 'ESTA HERRAMIENTA · TELEMETRÍA EN VIVO Y SOLO RED',
+      eco1_h3: 'WinJitterLab — Mide, Diagnostica y Afina la Red',
+      eco1_ul: '<li>Mide <strong>Reposo &rarr; Descarga &rarr; Subida</strong> (ping, jitter, dispersión P95 y pérdida) antes y después de optimizar</li><li>Mapea <strong>22 servidores FACEIT y Valve CS2</strong>, detecta firma PON DBA de fibra y bufferbloat BNG de ~1G</li><li>Estrictamente solo red: su botón <code>Restaurar</code> solo revierte la red y nunca toca ajustes de CPU, GPU o Windows</li>',
+      eco2_tag: 'HERRAMIENTA COMPLEMENTARIA · WINDOWS 11 COMPLETO Y AUTO-OC GPU',
+      eco2_h3: 'WinCS2Lab — FPS, 1% Lows, Limpieza y Auto-OC NVIDIA',
+      eco2_ul: '<li>Optimiza energía AMD X3D / Intel Hybrid, modo PCIe MSI, pantalla MPO + HAGS + VRR, Steam WebView, 30 servicios y 54 tareas</li><li>Detecta apps instaladas que roban FPS (<code>Apps Penalizadoras</code>) y aplica Auto-OC NVIDIA a voltaje stock (0% consumo)</li><li><strong>100% paridad de red:</strong> Comparte el mismo perfil de red de WinJitterLab e incluye botón directo para abrir WinJitterLab en 1 clic</li>',
+      eco_cta: 'Abrir WinCS2Lab (PC Completo y Auto-OC NVIDIA) →',
+      eco_flow: '<strong style="color:var(--text);">Flujo Recomendado en 3 Pasos:</strong> &nbsp;<strong style="color:#38BDF8;">1. Mide</strong> tu ping y bloat inicial en WinJitterLab &nbsp;&rarr;&nbsp; <strong style="color:#818CF8;">2. Optimiza</strong> PC + red en WinCS2Lab (o solo red aquí) &nbsp;&rarr;&nbsp; <strong style="color:#34D399;">3. Verifica</strong> el antes/después con gráficos 60Hz y rutas FACEIT/Valve en WinJitterLab.',
       faq_eyebrow: 'TRANSPARENCIA Y PREGUNTAS FRECUENTES',
       faq_h2: 'Respuestas claras sobre bufferbloat, fibra y anti-cheat.',
       q1: '¿Puede WinJitterLab sustituir a un router con OpenWrt CAKE / SQM?',
@@ -832,6 +882,8 @@
         const k = el.dataset.i18nHtml;
         el.innerHTML = (currentLang === 'es' && esDict[k]) ? esDict[k] : enDefaults[k];
       });
+      const compLink = document.getElementById('ecoCompanionLink');
+      if (compLink) compLink.href = 'https://winoptimusprime.github.io/WinCS2Lab/?lang=' + currentLang;
     }
     setLang(detectDefaultLang(), false);
 
