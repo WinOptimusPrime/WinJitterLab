@@ -1,18 +1,29 @@
-# WinJitterLab — Fix CS2 Jitter, Packet Loss & Bufferbloat Without an SQM Router
+<div align="center">
 
-**A free, open-source 60Hz live tactical telemetry dashboard, global route map, bufferbloat speedtest & 1-click Windows 10/11 network optimizer — built specifically to fix Counter-Strike 2 (CS2) jitter, packet loss, high ping spikes, and bufferbloat without buying an SQM router.**
+# WinJitterLab
 
-Single-file, zero-install dark-mode desktop dashboard launched straight from PowerShell. Zero third-party binaries or kernel drivers — **100% safe with VAC, FACEIT AC, Vanguard, EAC, and BattlEye**, automatically scanning and saving your machine's original values before touching anything so you can roll back with one click of **Restore**.
+**Fix CS2 Jitter, Packet Loss &amp; Bufferbloat Without an SQM Router — 60Hz Live Telemetry Dashboard, Regional FACEIT/Valve Map &amp; Live Network Auditor**
+
+[![Version](https://img.shields.io/badge/version-v4.0-6366F1?style=flat-square)](https://github.com/WinOptimusPrime/WinJitterLab)
+[![Platform](https://img.shields.io/badge/Windows_10%2F11-PowerShell_5.1%2B-18181B?style=flat-square&logo=windows11&logoColor=white)](https://github.com/WinOptimusPrime/WinJitterLab)
+[![Anti-Cheat](https://img.shields.io/badge/FACEIT_%7C_VAC_%7C_Vanguard-100%25_Safe-10B981?style=flat-square)](#safety--transparency)
+[![License](https://img.shields.io/badge/License-MIT-27272A?style=flat-square)](LICENSE)
+
+**[Inspect Source Code](WinJitterLab.ps1)** &nbsp;&middot;&nbsp; **[WinCS2Lab (Full Windows 11 CS2 FPS &amp; GPU Auto-OC Suite)](https://github.com/WinOptimusPrime/WinCS2Lab)**
+
+</div>
 
 ---
 
 ## Quick Start (One-Liner)
 
-Open **PowerShell as Administrator** (for **1-Click Optimize**; standard PowerShell works for all live 60Hz tests) and paste:
+Press **Win + X** &rarr; **Terminal** (or **Terminal (Admin)** for **1-Click Optimize** — clicking Optimize in non-admin mode automatically prompts to elevate) and paste:
 
 ```powershell
 irm https://raw.githubusercontent.com/WinOptimusPrime/WinJitterLab/main/WinJitterLab.ps1 | iex
 ```
+
+> All **7 proven CS2 low-jitter network modules** are enabled by default for instant **1-Click Optimize (CS2 Optimal)** — or click **Customize (7/7)** anytime to uncheck anything (such as Cloudflare DNS). Automatically scans & saves your exact machine defaults before touching anything so **Restore** puts everything right back.
 
 ---
 
@@ -73,22 +84,23 @@ After CS2's network telemetry update exposed live **`↓Jitter` / `↑Jitter`** 
 
 ---
 
-## Features Inside the 60Hz Tactical Dashboard (v3.2)
+## Features Inside the v4.0 Obsidian Dashboard
 
-### 1. Auto-Zoom Regional Map — Live FACEIT & Valve CS2 Relays
-- **Smart Regional Auto-Zoom:** Automatically zooms the vector map into your continent (**Europe**, **North America**, or **Asia-Pacific**) so nearby servers, city names, and live pings are clearly readable — with a 1-click **`World` / `Region`** toggle (and automatic World zoom-out if you click a cross-continent server).
-- **22 Live-Verified FACEIT & Valve CS2 Servers:** Plots **your real geolocation** (pulsing green beacon) alongside **FACEIT servers** (orange `[F]` markers — Amsterdam, Rotterdam, Frankfurt, London, Helsinki, Virginia) and **Valve CS2 SDR relays** (cyan `[V]` markers — Amsterdam, Paris, Frankfurt, London, Helsinki, Vienna, Stockholm, Warsaw, Madrid, Virginia, Chicago, Los Angeles, Singapore, Tokyo) with instant **`All` / `FACEIT` / `Valve`** filter buttons.
-- Draws a **curved glowing route arc** to any selected server with a **60Hz animated packet pulse**, real **Haversine distance (km)**, and **theoretical glass-fiber speed-of-light RTT floor**.
+### 1. Live 9-Point Network & Bufferbloat Auditor + Readiness Score
+- **Live `NET AUDIT` Readiness Badge (`0–100%`):** Locale-independent real-time audit (works across international Windows 10/11 installs) checking your NIC TX/RX buffers (`512/512`), offloads/EEE/IntMod, NIC power & High IRQ priority, `ms_pacer`/NDIS bindings, Safe `BBRv2` + `pacingprofile=always` + `loopbacklargemtu=disable`, UDP URO/USO, TCP NoDelay & DNS, AFD/MMCSS/Timer/ASPM, and pre-change backup snapshot.
+- **Color-Coded `[OK]` / `[TODO]` Checklist + Live Execution Log:** Click **`Live Network Audit`** (or the header `NET AUDIT` badge) to inspect every setting in real time and watch timestamped optimization/restore logs stream live — or run `.\WinJitterLab.ps1 -AuditOnly` in terminal.
 
-### 2. 60Hz Smooth UI + 5Hz Rate-Limit-Safe ICMP Probing, Percentile Whiskers & Quality Ratings
-- **Top Priority Layout:** **Live Ping & Jitter** (left) -> **Packet Loss & Status** -> **Download Speed (Mbps)** -> **Upload Speed (Mbps)** (right).
-- **60Hz Rendering, 5Hz Clean Probing:** UI charts, gauges, and route animations render at silky-smooth **60Hz**, while ICMP probes run at a rate-limit-proof **~5 pings/sec** (`185–200 ms`) so Google DNS, FACEIT, and Valve servers never trigger DDoS ICMP policer drops (eliminating false packet loss).
-- **Network Quality Ratings + Bufferbloat Grade:** Live **`CS2 Gaming`**, **`Streaming`**, and **`Voice / RTC`** quality badges (`Great` / `Good` / `Average` / `Poor` / `Bad`) alongside your **`A+` to `F`** Bufferbloat Grade.
-- **3-Phase Live Stepper + Smooth 60Hz Dual-Line Waveform:** Native C# async `SpeedEngine` runs **`1. Unloaded`** -> **`2. Download Load`** (6 async streams) -> **`3. Upload Load`** (4 async streams, 16 MB smooth chunks) with phase-colored background bands, smooth cyan Ping & orange Jitter lines, and glowing live tip dots.
-- **Latency Spread Distribution Strip:** Interactive **Min / IQR (25th–75th) / Median / P95 whisker bars** comparing Unloaded, Download Active, and Upload Active spread side-by-side.
-- **Continuous Testing:** Toggle **Continuous Loop** to keep cycling full Unloaded -> Download -> Upload runs, or launch **Live 60Hz Monitor** on a second monitor.
+### 2. Auto-Zoom Regional Map — Live FACEIT & Valve CS2 Relays
+- **Smart Regional Auto-Zoom:** Automatically zooms the vector map into your continent (**Europe**, **North America**, or **Asia-Pacific**) with collision-free city & ping labels — plus a 1-click **`World` / `Region`** toggle.
+- **22 Live-Verified FACEIT & Valve CS2 Servers:** Plots **your real geolocation** (pulsing green beacon) alongside **FACEIT servers** (orange `[F]` markers — Amsterdam, Rotterdam, Frankfurt, London, Helsinki, Virginia) and **Valve CS2 SDR relays** (cyan `[V]` markers — Amsterdam, Paris, Frankfurt, London, Helsinki, Vienna, Stockholm, Warsaw, Madrid, Virginia, Chicago, Los Angeles, Singapore, Tokyo) with **`All` / `FACEIT` / `Valve`** filter pills.
+- Draws a **curved glowing route arc** with a **60Hz animated packet pulse**, real **Haversine distance (km)**, and **theoretical glass-fiber speed-of-light RTT floor**.
 
-### 3. True `1-Click Optimize (CS2 Optimal)` + 1-Click `Restore`
+### 3. True 60 FPS Interpolated Waveform + 5Hz Rate-Limit-Safe ICMP Probing
+- **Top Priority Layout:** **Live Ping & Jitter** (left) -> **Packet Loss & Status** (separates idle packet loss from 100%-saturation tail-drops) -> **Download Speed (Mbps)** -> **Upload Speed (Mbps)** (right).
+- **60 FPS Visuals, 5Hz Clean Probing:** **Live 60Hz Monitor** glides as a continuous **360-frame 60 FPS oscilloscope**, and **Start Full Test** renders smooth **60 FPS Catmull-Rom splines** — while ICMP probes stay at a rate-limit-proof **~5 pings/sec** so Google DNS, FACEIT, and Valve servers never trigger DDoS ICMP drops.
+- **Network Quality Ratings + Bufferbloat Grade:** Live **`CS2 Gaming`**, **`Streaming`**, and **`Voice / RTC`** quality badges alongside your **`A+` to `F`** Bufferbloat Grade and **Min / Med / P95** whisker distribution bars.
+
+### 4. Modular `1-Click Optimize (CS2 Optimal)` + `Customize (7/7)` + `Restore`
 Before changing **anything**, WinJitterLab automatically scans and saves **every single original Windows, NIC, DNS, registry, binding, and power value** of your machine into `%USERPROFILE%\WinJitterLab\original_machine_defaults.json` (never overwritten), so clicking **`Restore`** puts every single setting right back to your PC's exact original state.
 
 Auto-detects your active wired Ethernet adapter **regardless of adapter name or vendor** (**Realtek, Intel I219/I225/I226, Killer, Marvell/Aquantia, Broadcom**), then applies:
@@ -116,3 +128,9 @@ Auto-detects your active wired Ethernet adapter **regardless of adapter name or 
 ## License
 
 [MIT](LICENSE)
+
+---
+
+<div align="center">
+  <sub>MIT License &middot; Sister project: <a href="https://github.com/WinOptimusPrime/WinCS2Lab">WinCS2Lab</a> (All-in-One Windows 11 CS2 FPS, Latency &amp; Smart NVIDIA Auto-OC Suite)</sub>
+</div>
