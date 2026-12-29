@@ -143,6 +143,22 @@ Auto-detects your active wired Ethernet adapter **regardless of adapter name or 
 
 ---
 
+## How WinJitterLab &amp; WinCS2Lab Work Together
+
+**WinJitterLab** and **[WinCS2Lab](https://winoptimusprime.github.io/WinCS2Lab/)** are built as two complementary halves of the same CS2 optimization stack — sharing **100% identical network settings** with **zero conflicts**:
+
+| Tool | Role | What It Does |
+| :--- | :--- | :--- |
+| **[WinJitterLab](https://winoptimusprime.github.io/WinJitterLab/)** *(this tool)* | **60Hz Telemetry, Bufferbloat Test &amp; Strictly Network-Only** | Measures live Unloaded &rarr; Download &rarr; Upload ping, jitter, P95 spread, packet loss &amp; 22 FACEIT/Valve routes, detects PON fiber DBA &amp; ~1G ISP BNG bloat, and applies strictly network-only tuning. |
+| **[WinCS2Lab](https://winoptimusprime.github.io/WinCS2Lab/)** *(companion)* | **Full Windows 11 CS2 Optimizer &amp; Smart NVIDIA Auto-OC** | Optimizes CPU/power, NVMe/USB/PCIe MSI Mode, MPO/HAGS/VRR, Steam WebView, 30 services, 54 tasks, flags installed Penalty Software with % impact, applies stock-voltage NVIDIA Auto-OC, **and includes 100% of WinJitterLab's network profile**. |
+
+**Recommended 3-Step Workflow:**
+1. **Measure Baseline in WinJitterLab:** Run a 3-phase test to capture your initial unloaded ping/jitter, download/upload bloat, and closest FACEIT/Valve servers.
+2. **Optimize:** Click **WinCS2Lab (PC &amp; FPS)** right from WinJitterLab's top header to optimize your full PC + network in one go — or use WinJitterLab's **1-Click Optimize** if you strictly want network changes only.
+3. **Re-Test &amp; Verify in WinJitterLab:** Run the 3-phase test or Live 60Hz Monitor again to confirm lower jitter and bloat. *(Safe rollback guarantee: WinJitterLab's `Restore` only reverts network settings and never touches WinCS2Lab's Windows/CPU/GPU tweaks.)*
+
+---
+
 ## Safety & Transparency
 
 - **Single auditable `.ps1` file** — inspect every line on GitHub before running.
