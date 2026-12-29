@@ -969,8 +969,14 @@ $script:WpfXaml = @"
                         <Border x:Name="AdminBadge" Background="#18181B" BorderBrush="#27272A" BorderThickness="1" CornerRadius="6" Padding="8,2" Margin="0,0,6,0" VerticalAlignment="Center">
                             <TextBlock x:Name="AdminBadgeText" Text="CHECKING..." FontSize="10.5" FontWeight="Bold" Foreground="#A1A1AA"/>
                         </Border>
-                        <Border Background="#18181B" BorderBrush="#27272A" BorderThickness="1" CornerRadius="6" Padding="8,2" VerticalAlignment="Center">
-                            <TextBlock Text="FACEIT | VAC | VANGUARD SAFE" FontSize="10" FontWeight="SemiBold" Foreground="#A1A1AA"/>
+                        <Border Background="#18181B" BorderBrush="#27272A" BorderThickness="1" CornerRadius="6" Padding="8,2" Margin="0,0,6,0" VerticalAlignment="Center">
+                            <TextBlock x:Name="LblSafeBadge" Text="FACEIT | VAC | VANGUARD SAFE" FontSize="10" FontWeight="SemiBold" Foreground="#A1A1AA"/>
+                        </Border>
+                        <Border Background="#0A0A0D" BorderBrush="#27272A" BorderThickness="1" CornerRadius="6" Padding="2" VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal">
+                                <Button x:Name="BtnLangEn" Content="EN" Style="{StaticResource ActionBtn}" Padding="6,1" FontSize="9.5" BorderThickness="0"/>
+                                <Button x:Name="BtnLangEs" Content="ES" Style="{StaticResource ActionBtn}" Padding="6,1" FontSize="9.5" BorderThickness="0"/>
+                            </StackPanel>
                         </Border>
                     </StackPanel>
                     <WrapPanel Margin="0,6,0,0">
@@ -989,19 +995,19 @@ $script:WpfXaml = @"
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,8,0">
                     <Border x:Name="AimGameBox" Background="#0A0A0D" BorderBrush="#27272A" BorderThickness="1" CornerRadius="8" Padding="9,4" Margin="0,0,5,0">
                         <StackPanel HorizontalAlignment="Center">
-                            <TextBlock Text="CS2 GAMING" FontSize="8" FontWeight="Bold" Foreground="#71717A" HorizontalAlignment="Center"/>
+                            <TextBlock x:Name="LblAimGame" Text="CS2 GAMING" FontSize="8" FontWeight="Bold" Foreground="#71717A" HorizontalAlignment="Center"/>
                             <TextBlock x:Name="TxtAimGame" Text="--" FontSize="12" FontWeight="Bold" Foreground="#71717A" HorizontalAlignment="Center"/>
                         </StackPanel>
                     </Border>
                     <Border x:Name="AimStreamBox" Background="#0A0A0D" BorderBrush="#27272A" BorderThickness="1" CornerRadius="8" Padding="9,4" Margin="0,0,5,0">
                         <StackPanel HorizontalAlignment="Center">
-                            <TextBlock Text="STREAMING" FontSize="8" FontWeight="Bold" Foreground="#71717A" HorizontalAlignment="Center"/>
+                            <TextBlock x:Name="LblAimStream" Text="STREAMING" FontSize="8" FontWeight="Bold" Foreground="#71717A" HorizontalAlignment="Center"/>
                             <TextBlock x:Name="TxtAimStream" Text="--" FontSize="12" FontWeight="Bold" Foreground="#71717A" HorizontalAlignment="Center"/>
                         </StackPanel>
                     </Border>
                     <Border x:Name="AimRtcBox" Background="#0A0A0D" BorderBrush="#27272A" BorderThickness="1" CornerRadius="8" Padding="9,4">
                         <StackPanel HorizontalAlignment="Center">
-                            <TextBlock Text="VOICE / RTC" FontSize="8" FontWeight="Bold" Foreground="#71717A" HorizontalAlignment="Center"/>
+                            <TextBlock x:Name="LblAimRtc" Text="VOICE / RTC" FontSize="8" FontWeight="Bold" Foreground="#71717A" HorizontalAlignment="Center"/>
                             <TextBlock x:Name="TxtAimRtc" Text="--" FontSize="12" FontWeight="Bold" Foreground="#71717A" HorizontalAlignment="Center"/>
                         </StackPanel>
                     </Border>
@@ -1012,7 +1018,7 @@ $script:WpfXaml = @"
                         CornerRadius="10" Padding="12,4" MinWidth="92" Margin="0,0,7,0" VerticalAlignment="Center" Cursor="Hand"
                         ToolTip="Click to view Live 9-Point Network Audit">
                     <StackPanel HorizontalAlignment="Center">
-                        <TextBlock Text="NET AUDIT" FontSize="8.5" FontWeight="Bold" Foreground="#71717A" HorizontalAlignment="Center"/>
+                        <TextBlock x:Name="LblAuditBadge" Text="NET AUDIT" FontSize="8.5" FontWeight="Bold" Foreground="#71717A" HorizontalAlignment="Center"/>
                         <TextBlock x:Name="TxtAuditScore" Text="--%" FontSize="22" FontWeight="ExtraBold" Foreground="#818CF8" HorizontalAlignment="Center" Margin="0,-2,0,-2"/>
                     </StackPanel>
                 </Border>
@@ -1021,7 +1027,7 @@ $script:WpfXaml = @"
                 <Border Grid.Column="3" x:Name="GradeBox" Background="#0A0A0D" BorderBrush="#27272A" BorderThickness="1.5"
                         CornerRadius="10" Padding="12,4" MinWidth="88" VerticalAlignment="Center">
                     <StackPanel HorizontalAlignment="Center">
-                        <TextBlock Text="BLOAT GRADE" FontSize="8.5" FontWeight="Bold" Foreground="#71717A" HorizontalAlignment="Center"/>
+                        <TextBlock x:Name="LblGradeBadge" Text="BLOAT GRADE" FontSize="8.5" FontWeight="Bold" Foreground="#71717A" HorizontalAlignment="Center"/>
                         <TextBlock x:Name="TxtGrade" Text="--" FontSize="22" FontWeight="ExtraBold" Foreground="#71717A" HorizontalAlignment="Center" Margin="0,-2,0,-2"/>
                     </StackPanel>
                 </Border>
@@ -1042,7 +1048,7 @@ $script:WpfXaml = @"
 
             <Border Grid.Column="0" Style="{StaticResource Card}" Padding="12">
                 <StackPanel>
-                    <TextBlock Text="LIVE PING &amp; JITTER" FontSize="9.5" FontWeight="Bold" Foreground="#71717A"/>
+                    <TextBlock x:Name="LblCardPing" Text="LIVE PING &amp; JITTER" FontSize="9.5" FontWeight="Bold" Foreground="#71717A"/>
                     <StackPanel Orientation="Horizontal" Margin="0,3,0,1">
                         <TextBlock x:Name="TxtLivePing" Text="--" FontSize="26" FontWeight="Bold" Foreground="#34D399" FontFamily="Consolas"/>
                         <TextBlock Text=" ms" FontSize="11.5" Foreground="#71717A" VerticalAlignment="Bottom" Margin="2,0,0,5"/>
@@ -1054,7 +1060,7 @@ $script:WpfXaml = @"
 
             <Border Grid.Column="2" Style="{StaticResource Card}" Padding="12">
                 <StackPanel>
-                    <TextBlock Text="PACKET LOSS &amp; STATUS" FontSize="9.5" FontWeight="Bold" Foreground="#71717A"/>
+                    <TextBlock x:Name="LblCardLoss" Text="PACKET LOSS &amp; STATUS" FontSize="9.5" FontWeight="Bold" Foreground="#71717A"/>
                     <StackPanel Orientation="Horizontal" Margin="0,3,0,1">
                         <TextBlock x:Name="TxtLossPct" Text="0.0%" FontSize="26" FontWeight="Bold" Foreground="#34D399" FontFamily="Consolas"/>
                         <TextBlock x:Name="TxtLossCounts" Text="  (0 / 0)" FontSize="11" Foreground="#71717A" VerticalAlignment="Bottom" Margin="2,0,0,5"/>
@@ -1066,7 +1072,7 @@ $script:WpfXaml = @"
 
             <Border Grid.Column="4" Style="{StaticResource Card}" Padding="12">
                 <StackPanel>
-                    <TextBlock Text="DOWNLOAD SPEED" FontSize="9.5" FontWeight="Bold" Foreground="#71717A"/>
+                    <TextBlock x:Name="LblCardDl" Text="DOWNLOAD SPEED" FontSize="9.5" FontWeight="Bold" Foreground="#71717A"/>
                     <StackPanel Orientation="Horizontal" Margin="0,3,0,4">
                         <TextBlock x:Name="TxtDlMbps" Text="0.0" FontSize="26" FontWeight="Bold" Foreground="#38BDF8" FontFamily="Consolas"/>
                         <TextBlock Text=" Mbps" FontSize="11.5" Foreground="#71717A" VerticalAlignment="Bottom" Margin="2,0,0,5"/>
@@ -1078,7 +1084,7 @@ $script:WpfXaml = @"
 
             <Border Grid.Column="6" Style="{StaticResource Card}" Padding="12">
                 <StackPanel>
-                    <TextBlock Text="UPLOAD SPEED" FontSize="9.5" FontWeight="Bold" Foreground="#71717A"/>
+                    <TextBlock x:Name="LblCardUl" Text="UPLOAD SPEED" FontSize="9.5" FontWeight="Bold" Foreground="#71717A"/>
                     <StackPanel Orientation="Horizontal" Margin="0,3,0,4">
                         <TextBlock x:Name="TxtUlMbps" Text="0.0" FontSize="26" FontWeight="Bold" Foreground="#818CF8" FontFamily="Consolas"/>
                         <TextBlock Text=" Mbps" FontSize="11.5" Foreground="#71717A" VerticalAlignment="Bottom" Margin="2,0,0,5"/>
@@ -1136,19 +1142,19 @@ $script:WpfXaml = @"
                             </Grid.ColumnDefinitions>
                             <Border x:Name="Step1Box" Grid.Column="0" Style="{StaticResource SubCard}">
                                 <StackPanel>
-                                    <TextBlock Text="1. UNLOADED" FontSize="9" FontWeight="Bold" Foreground="#34D399"/>
+                                    <TextBlock x:Name="LblStep1" Text="1. UNLOADED" FontSize="9" FontWeight="Bold" Foreground="#34D399"/>
                                     <TextBlock x:Name="TxtStep1" Text="Waiting..." FontSize="11.5" FontWeight="SemiBold" Foreground="#F4F4F5" FontFamily="Consolas" Margin="0,1,0,0"/>
                                 </StackPanel>
                             </Border>
                             <Border x:Name="Step2Box" Grid.Column="2" Style="{StaticResource SubCard}">
                                 <StackPanel>
-                                    <TextBlock Text="2. DOWNLOAD LOAD" FontSize="9" FontWeight="Bold" Foreground="#38BDF8"/>
+                                    <TextBlock x:Name="LblStep2" Text="2. DOWNLOAD LOAD" FontSize="9" FontWeight="Bold" Foreground="#38BDF8"/>
                                     <TextBlock x:Name="TxtStep2" Text="Waiting..." FontSize="11.5" FontWeight="SemiBold" Foreground="#F4F4F5" FontFamily="Consolas" Margin="0,1,0,0"/>
                                 </StackPanel>
                             </Border>
                             <Border x:Name="Step3Box" Grid.Column="4" Style="{StaticResource SubCard}">
                                 <StackPanel>
-                                    <TextBlock Text="3. UPLOAD LOAD" FontSize="9" FontWeight="Bold" Foreground="#818CF8"/>
+                                    <TextBlock x:Name="LblStep3" Text="3. UPLOAD LOAD" FontSize="9" FontWeight="Bold" Foreground="#818CF8"/>
                                     <TextBlock x:Name="TxtStep3" Text="Waiting..." FontSize="11.5" FontWeight="SemiBold" Foreground="#F4F4F5" FontFamily="Consolas" Margin="0,1,0,0"/>
                                 </StackPanel>
                             </Border>
@@ -1156,7 +1162,7 @@ $script:WpfXaml = @"
 
                         <!-- Graph Header -->
                         <DockPanel Grid.Row="1" Margin="0,0,0,5">
-                            <TextBlock Text="60Hz INTERPOLATED PING &amp; JITTER WAVEFORM (5Hz CLEAN ICMP)" FontSize="9.5" FontWeight="Bold" Foreground="#71717A" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="LblWaveHdr" Text="60Hz INTERPOLATED PING &amp; JITTER WAVEFORM (5Hz CLEAN ICMP)" FontSize="9.5" FontWeight="Bold" Foreground="#71717A" VerticalAlignment="Center"/>
                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                                 <Rectangle Width="11" Height="2.5" Fill="#38BDF8" RadiusX="1" RadiusY="1" VerticalAlignment="Center" Margin="0,0,4,0"/>
                                 <TextBlock Text="Ping" FontSize="10.5" Foreground="#D4D4D8" Margin="0,0,10,0"/>
@@ -1179,7 +1185,7 @@ $script:WpfXaml = @"
                                     <RowDefinition Height="Auto"/>
                                 </Grid.RowDefinitions>
                                 <DockPanel Grid.Row="0" Margin="0,0,0,4">
-                                    <TextBlock Text="LATENCY SPREAD DISTRIBUTION (MIN / MED / P95)" FontSize="9" FontWeight="Bold" Foreground="#71717A"/>
+                                    <TextBlock x:Name="LblDistHdr" Text="LATENCY SPREAD DISTRIBUTION (MIN / MED / P95)" FontSize="9" FontWeight="Bold" Foreground="#71717A"/>
                                     <TextBlock x:Name="TxtDistLegend" Text="Run Full Test to populate distribution" FontSize="9.5" Foreground="#71717A" HorizontalAlignment="Right" FontFamily="Consolas"/>
                                 </DockPanel>
                                 <Canvas Grid.Row="1" x:Name="DistCanvas" Height="50" Background="Transparent"/>
@@ -1231,13 +1237,13 @@ $script:WpfXaml = @"
                             <RowDefinition Height="0.85*"/>
                         </Grid.RowDefinitions>
 
-                        <TextBlock Grid.Row="0" Text="WINDOWS 11 CS2 NETWORK &amp; BUFFERBLOAT AUDIT (LIVE)" FontSize="10" FontWeight="Bold" Foreground="#71717A" Margin="0,0,0,7"/>
+                        <TextBlock x:Name="LblAuditHdr" Grid.Row="0" Text="WINDOWS 11 CS2 NETWORK &amp; BUFFERBLOAT AUDIT (LIVE)" FontSize="10" FontWeight="Bold" Foreground="#71717A" Margin="0,0,0,7"/>
 
                         <ListBox x:Name="LstAudit" Grid.Row="1" Background="#0A0A0D" BorderBrush="#27272A" BorderThickness="1"
                                  Foreground="#E4E4E7" FontFamily="Consolas" FontSize="11.3" Padding="6"
                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled"/>
 
-                        <TextBlock Grid.Row="2" Text="LIVE OPTIMIZER &amp; RESTORE LOG" FontSize="10" FontWeight="Bold" Foreground="#71717A" Margin="0,9,0,6"/>
+                        <TextBlock x:Name="LblLogHdr" Grid.Row="2" Text="LIVE OPTIMIZER &amp; RESTORE LOG" FontSize="10" FontWeight="Bold" Foreground="#71717A" Margin="0,9,0,6"/>
 
                         <TextBox x:Name="TxtLog" Grid.Row="3" Background="#0A0A0D" BorderBrush="#27272A" BorderThickness="1"
                                  Foreground="#A1A1AA" FontFamily="Consolas" FontSize="11" Padding="8"
@@ -1259,7 +1265,7 @@ $script:WpfXaml = @"
 
                     <!-- Map Header -->
                     <DockPanel Grid.Row="0" Margin="0,0,0,6">
-                        <TextBlock Text="REGIONAL ROUTE MAP" FontSize="10" FontWeight="Bold" Foreground="#71717A" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                        <TextBlock x:Name="LblMapHdr" Text="REGIONAL ROUTE MAP" FontSize="10" FontWeight="Bold" Foreground="#71717A" VerticalAlignment="Center" Margin="0,0,8,0"/>
                         <Button x:Name="BtnMapZoom" Content="World" Style="{StaticResource ActionBtn}" Padding="8,2" FontSize="9.5" DockPanel.Dock="Right" Margin="6,0,0,0" ToolTip="Toggle zoomed Regional view vs Full World map"/>
                         <TextBlock x:Name="TxtMapHud" Text="Locating..." FontSize="9.5" Foreground="#38BDF8" FontFamily="Consolas" HorizontalAlignment="Right" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                     </DockPanel>
@@ -1390,8 +1396,8 @@ $script:CustomizeXaml = @"
         </Grid.RowDefinitions>
 
         <StackPanel Grid.Row="0" Margin="0,0,0,12">
-            <TextBlock Text="Customize 1-Click CS2 Network Modules" FontSize="17" FontWeight="Bold" Foreground="#F4F4F5"/>
-            <TextBlock Text="All 7 verified low-jitter improvements are enabled by default. Uncheck anything you prefer to skip." FontSize="12" Foreground="#A1A1AA" Margin="0,3,0,0"/>
+            <TextBlock x:Name="ModTitle" Text="Customize 1-Click CS2 Network Modules" FontSize="17" FontWeight="Bold" Foreground="#F4F4F5"/>
+            <TextBlock x:Name="ModSub" Text="All 7 verified low-jitter improvements are enabled by default. Uncheck anything you prefer to skip." FontSize="12" Foreground="#A1A1AA" Margin="0,3,0,0"/>
         </StackPanel>
 
         <Border Grid.Row="1" Background="#111114" BorderBrush="#27272A" BorderThickness="1" CornerRadius="10" Padding="14,12">
@@ -1440,7 +1446,11 @@ function Start-WinJitterLabGui {
 
     $ctl = @{}
     foreach ($name in @(
-        'AdminBadge','AdminBadgeText','TxtPublicIp','TxtIsp','TxtEdge','TxtNic',
+        'AdminBadge','AdminBadgeText','LblSafeBadge','BtnLangEn','BtnLangEs',
+        'LblAimGame','LblAimStream','LblAimRtc','LblAuditBadge','LblGradeBadge',
+        'LblCardPing','LblCardLoss','LblCardDl','LblCardUl','LblStep1','LblStep2','LblStep3',
+        'LblWaveHdr','LblDistHdr','LblAuditHdr','LblLogHdr','LblMapHdr',
+        'TxtPublicIp','TxtIsp','TxtEdge','TxtNic',
         'AimGameBox','TxtAimGame','AimStreamBox','TxtAimStream','AimRtcBox','TxtAimRtc',
         'AuditBox','TxtAuditScore','GradeBox','TxtGrade',
         'TxtLivePing','TxtLiveJitter','TxtPingRange','TxtLossPct','TxtLossCounts','TxtPhase','TxtTargetLabel',
@@ -1456,19 +1466,112 @@ function Start-WinJitterLabGui {
     }
 
     $brushConv = New-Object Windows.Media.BrushConverter
-    if (Test-IsAdmin) {
+    $isAdminNow = Test-IsAdmin
+    if ($isAdminNow) {
         $ctl.AdminBadge.Background     = $brushConv.ConvertFrom('#064E3B')
         $ctl.AdminBadge.BorderBrush    = $brushConv.ConvertFrom('#059669')
-        $ctl.AdminBadgeText.Text       = 'ADMIN MODE'
         $ctl.AdminBadgeText.Foreground = $brushConv.ConvertFrom('#34D399')
     } else {
         $ctl.AdminBadge.Background     = $brushConv.ConvertFrom('#451A03')
         $ctl.AdminBadge.BorderBrush    = $brushConv.ConvertFrom('#92400E')
-        $ctl.AdminBadgeText.Text       = 'READ-ONLY (Click Optimize to Elevate)'
         $ctl.AdminBadgeText.Foreground = $brushConv.ConvertFrom('#FBBF24')
     }
 
     $selectedOptions = Get-DefaultNetworkOptions
+
+    # Auto-detect system UI language (EN / ES) with optional user override saved to lang.txt
+    $langFile = Join-Path $script:DataDir 'lang.txt'
+    $curLang = if (Test-Path $langFile) { (Get-Content -Path $langFile -Raw -ErrorAction SilentlyContinue).Trim().ToLower() } else { '' }
+    if ($curLang -notin @('en','es')) {
+        $curLang = if ([System.Globalization.CultureInfo]::CurrentUICulture.TwoLetterISOLanguageName -ieq 'es') { 'es' } else { 'en' }
+    }
+    $script:UiLang = $curLang
+    $u = { param([string]$s) [regex]::Unescape($s) }
+
+    $applyUiLanguage = {
+        param([string]$Lang, [bool]$SavePref = $false)
+        $script:UiLang = if ($Lang -eq 'es') { 'es' } else { 'en' }
+        if ($SavePref) { try { Set-Content -Path $langFile -Value $script:UiLang -Encoding ASCII -Force -ErrorAction SilentlyContinue } catch {} }
+        $isEs = ($script:UiLang -eq 'es')
+        $ctl.BtnLangEn.Background = $brushConv.ConvertFrom($(if (-not $isEs) { '#6366F1' } else { 'Transparent' }))
+        $ctl.BtnLangEn.Foreground = $brushConv.ConvertFrom($(if (-not $isEs) { '#FFFFFF' } else { '#71717A' }))
+        $ctl.BtnLangEs.Background = $brushConv.ConvertFrom($(if ($isEs) { '#6366F1' } else { 'Transparent' }))
+        $ctl.BtnLangEs.Foreground = $brushConv.ConvertFrom($(if ($isEs) { '#FFFFFF' } else { '#71717A' }))
+
+        $cnt = @($selectedOptions.Values | Where-Object { $_ -eq $true }).Count
+        if ($isEs) {
+            $win.Title = & $u 'WinJitterLab v4.3 - Telemetr\u00EDa Bufferbloat CS2 y FACEIT, Mapa Regional y Optimizador de Red'
+            $ctl.AdminBadgeText.Text     = if ($isAdminNow) { 'MODO ADMIN' } else { 'SOLO LECTURA (Pulsa Optimizar para Elevar)' }
+            $ctl.LblSafeBadge.Text       = 'SEGURO FACEIT | VAC | VANGUARD'
+            $ctl.LblAimGame.Text         = 'CS2 GAMING'
+            $ctl.LblAimStream.Text       = 'STREAMING'
+            $ctl.LblAimRtc.Text          = 'VOZ / RTC'
+            $ctl.LblAuditBadge.Text      = 'RED AUDIT'
+            $ctl.LblGradeBadge.Text      = 'NOTA BLOAT'
+            $ctl.LblCardPing.Text        = 'PING Y JITTER EN VIVO'
+            $ctl.LblCardLoss.Text        = & $u 'P\u00C9RDIDA DE PAQUETES'
+            $ctl.LblCardDl.Text          = 'VELOCIDAD DESCARGA'
+            $ctl.LblCardUl.Text          = 'VELOCIDAD SUBIDA'
+            $ctl.LblStep1.Text           = '1. REPOSO'
+            $ctl.LblStep2.Text           = '2. CARGA DESCARGA'
+            $ctl.LblStep3.Text           = '3. CARGA SUBIDA'
+            $ctl.LblWaveHdr.Text         = & $u 'GR\u00C1FICO INTERPOLADO 60Hz PING Y JITTER (ICMP LIMPIO 5Hz)'
+            $ctl.LblDistHdr.Text         = & $u 'DISTRIBUCI\u00D3N DE LATENCIA (M\u00CDN / MED / P95)'
+            $ctl.LblAuditHdr.Text        = & $u 'AUDITOR\u00CDA DE RED Y BUFFERBLOAT CS2 (EN VIVO)'
+            $ctl.LblLogHdr.Text          = & $u 'REGISTRO EN VIVO DE OPTIMIZACI\u00D3N Y RESTAURACI\u00D3N'
+            $ctl.LblMapHdr.Text          = 'MAPA DE RUTA REGIONAL'
+            $ctl.BtnTabTelemetry.Content = & $u 'Telemetr\u00EDa y Velocidad'
+            $ctl.BtnRescanAudit.Content  = 'Reescanear'
+            $ctl.BtnFiltAll.Content      = 'Todos'
+            $ctl.BtnScanServers.Content  = 'Reescanear'
+            $ctl.BtnUseCustom.Content    = 'Usar IP'
+            $ctl.ChkLoopTest.Content     = 'Bucle Continuo'
+            $ctl.BtnOneClick.Content     = & $u 'Optimizar 1-Clic (CS2 \u00D3ptimo)'
+            $ctl.BtnCustomize.Content    = "Personalizar ($cnt/$($selectedOptions.Count))"
+            $ctl.BtnRevert.Content       = 'Restaurar'
+            $ctl.BtnMapZoom.Content      = if ($state -and $state.MapMode -eq 'WORLD') { & $u 'Regi\u00F3n' } else { 'Mundo' }
+        } else {
+            $win.Title = 'WinJitterLab v4.3 - CS2 & FACEIT Bufferbloat Telemetry, Regional Map & Network-Only Optimizer'
+            $ctl.AdminBadgeText.Text     = if ($isAdminNow) { 'ADMIN MODE' } else { 'READ-ONLY (Click Optimize to Elevate)' }
+            $ctl.LblSafeBadge.Text       = 'FACEIT | VAC | VANGUARD SAFE'
+            $ctl.LblAimGame.Text         = 'CS2 GAMING'
+            $ctl.LblAimStream.Text       = 'STREAMING'
+            $ctl.LblAimRtc.Text          = 'VOICE / RTC'
+            $ctl.LblAuditBadge.Text      = 'NET AUDIT'
+            $ctl.LblGradeBadge.Text      = 'BLOAT GRADE'
+            $ctl.LblCardPing.Text        = 'LIVE PING & JITTER'
+            $ctl.LblCardLoss.Text        = 'PACKET LOSS & STATUS'
+            $ctl.LblCardDl.Text          = 'DOWNLOAD SPEED'
+            $ctl.LblCardUl.Text          = 'UPLOAD SPEED'
+            $ctl.LblStep1.Text           = '1. UNLOADED'
+            $ctl.LblStep2.Text           = '2. DOWNLOAD LOAD'
+            $ctl.LblStep3.Text           = '3. UPLOAD LOAD'
+            $ctl.LblWaveHdr.Text         = '60Hz INTERPOLATED PING & JITTER WAVEFORM (5Hz CLEAN ICMP)'
+            $ctl.LblDistHdr.Text         = 'LATENCY SPREAD DISTRIBUTION (MIN / MED / P95)'
+            $ctl.LblAuditHdr.Text        = 'WINDOWS 11 CS2 NETWORK & BUFFERBLOAT AUDIT (LIVE)'
+            $ctl.LblLogHdr.Text          = 'LIVE OPTIMIZER & RESTORE LOG'
+            $ctl.LblMapHdr.Text          = 'REGIONAL ROUTE MAP'
+            $ctl.BtnTabTelemetry.Content = 'Live Telemetry & Speedtest'
+            $ctl.BtnRescanAudit.Content  = 'Rescan Audit'
+            $ctl.BtnFiltAll.Content      = 'All'
+            $ctl.BtnScanServers.Content  = 'Rescan'
+            $ctl.BtnUseCustom.Content    = 'Use IP'
+            $ctl.ChkLoopTest.Content     = 'Continuous Loop'
+            $ctl.BtnOneClick.Content     = '1-Click Optimize (CS2 Optimal)'
+            $ctl.BtnCustomize.Content    = "Customize ($cnt/$($selectedOptions.Count))"
+            $ctl.BtnRevert.Content       = 'Restore'
+            $ctl.BtnMapZoom.Content      = if ($state -and $state.MapMode -eq 'WORLD') { 'Region' } else { 'World' }
+        }
+        if ($state -and $state.AuditSnap) {
+            $as = $state.AuditSnap
+            $aLbl = if ($isEs) { & $u 'Auditor\u00EDa de Red' } else { 'Live Network Audit' }
+            $ctl.BtnTabAudit.Content = "$aLbl ($($as.Passed)/$($as.Total) - $($as.Score)%)"
+        } else {
+            $ctl.BtnTabAudit.Content = if ($isEs) { & $u 'Auditor\u00EDa de Red (--%)' } else { 'Live Network Audit (--%)' }
+        }
+    }
+    $ctl.BtnLangEn.Add_Click({ & $applyUiLanguage 'en' $true })
+    $ctl.BtnLangEs.Add_Click({ & $applyUiLanguage 'es' $true })
     $logQueue = New-Object System.Collections.Concurrent.ConcurrentQueue[string]
 
     $state = [hashtable]::Synchronized(@{
@@ -2038,8 +2141,9 @@ function Start-WinJitterLabGui {
     $ctl.BtnFiltValve.Add_Click({  & $setFilter 'VALVE' })
 
     $ctl.BtnMapZoom.Add_Click({
-        if ($state.MapMode -eq 'REGION') { $state.MapMode = 'WORLD'; $ctl.BtnMapZoom.Content = 'Region' }
-        else { $state.MapMode = 'REGION'; $ctl.BtnMapZoom.Content = 'World' }
+        $isEs = ($script:UiLang -eq 'es')
+        if ($state.MapMode -eq 'REGION') { $state.MapMode = 'WORLD'; $ctl.BtnMapZoom.Content = if ($isEs) { & $u 'Regi\u00F3n' } else { 'Region' } }
+        else { $state.MapMode = 'REGION'; $ctl.BtnMapZoom.Content = if ($isEs) { 'Mundo' } else { 'World' } }
         $state.MapDirty = $true
     })
     $ctl.BtnScanServers.Add_Click({ if ($state.Running) { return }; $state.ServersReady = $false; $null = & $startBgTask $scanServersBlock @($state) })
@@ -2073,6 +2177,22 @@ function Start-WinJitterLabGui {
         $cReader = New-Object System.Xml.XmlNodeReader ([xml]$script:CustomizeXaml)
         $dlg = [Windows.Markup.XamlReader]::Load($cReader)
         $dlg.Owner = $win
+        if ($script:UiLang -eq 'es') {
+            $dlg.Title = 'Personalizar Red en 1 Clic - WinJitterLab'
+            $dlg.FindName('ModTitle').Text = & $u 'Personalizar M\u00F3dulos de Red CS2 (1 Clic)'
+            $dlg.FindName('ModSub').Text   = 'Las 7 mejoras de bajo jitter est\u00E1n marcadas por defecto. Desmarca lo que quieras omitir.'
+            $dlg.FindName('ModSub').Text   = & $u $dlg.FindName('ModSub').Text
+            $dlg.FindName('BtnSelectAll').Content     = 'Marcar Todo'
+            $dlg.FindName('BtnKeepDns').Content       = 'Todo Excepto DNS'
+            $dlg.FindName('BtnSaveCustomize').Content = 'Guardar y Cerrar'
+            $dlg.FindName('OptNicBuffers').Content    = 'Buffers TX y RX del Adaptador NIC (512 / 512)'
+            $dlg.FindName('OptNicOffloads').Content   = 'Desactivar Offloads NIC, EEE e Interrupt Moderation (Checksums ON)'
+            $dlg.FindName('OptNicPowerIrq').Content   = & $u 'Ahorro NIC OFF, Modo MSI y Prioridad IRQ Alta'
+            $dlg.FindName('OptNdisBindings').Content  = 'Desactivar Filtros NDIS Innecesarios (ms_pacer / LLDP)'
+            $dlg.FindName('OptTcpBbr2Pacing').Content = 'Windows 11 BBRv2 Seguro + Kernel Pacing (always) + Fix Loopback'
+            $dlg.FindName('OptUdpAfdMmcss').Content   = 'UDP URO/USO OFF, TCP RSC OFF, Update P2P OFF y Claves de Red'
+            $dlg.FindName('OptCloudflareDns').Content = 'DNS Cloudflare IPv4 e IPv6 (1.1.1.1 / 1.0.0.1)'
+        }
         $cMap = [ordered]@{
             NicBuffers    = $dlg.FindName('OptNicBuffers')
             NicOffloads   = $dlg.FindName('OptNicOffloads')
@@ -2088,7 +2208,8 @@ function Start-WinJitterLabGui {
         $dlg.FindName('BtnSaveCustomize').Add_Click({
             foreach ($k in $cMap.Keys) { $selectedOptions[$k] = [bool]$cMap[$k].IsChecked }
             $cnt = @($selectedOptions.Values | Where-Object { $_ -eq $true }).Count
-            $ctl.BtnCustomize.Content = "Customize ($cnt/$($selectedOptions.Count))"
+            $cLbl = if ($script:UiLang -eq 'es') { 'Personalizar' } else { 'Customize' }
+            $ctl.BtnCustomize.Content = "$cLbl ($cnt/$($selectedOptions.Count))"
             $dlg.DialogResult = $true; $dlg.Close()
         })
         $null = $dlg.ShowDialog()
@@ -2527,7 +2648,8 @@ function Start-WinJitterLabGui {
             $aCol = if ($as.Score -ge 90) { '#34D399' } elseif ($as.Score -ge 60) { '#38BDF8' } else { '#FBBF24' }
             $ctl.TxtAuditScore.Foreground = $brushConv.ConvertFrom($aCol)
             $ctl.AuditBox.BorderBrush     = $brushConv.ConvertFrom($aCol)
-            $ctl.BtnTabAudit.Content      = "Live Network Audit ($($as.Passed)/$($as.Total) - $($as.Score)%)"
+            $aLbl = if ($script:UiLang -eq 'es') { & $u 'Auditor\u00EDa de Red' } else { 'Live Network Audit' }
+            $ctl.BtnTabAudit.Content      = "$aLbl ($($as.Passed)/$($as.Total) - $($as.Score)%)"
             $ctl.LstAudit.Items.Clear()
             foreach ($item in $as.Checklist) {
                 $tag = if ($item.Ok) { '[OK]  ' } else { '[TODO]' }
@@ -2540,16 +2662,18 @@ function Start-WinJitterLabGui {
             $state.AuditDirty = $false
         }
 
+        $isEsNow = ($script:UiLang -eq 'es')
         $ctl.BarBusy.Visibility = if ($state.ActionBusy) { 'Visible' } else { 'Collapsed' }
         if ($state.Running -or $state.ActionBusy) {
-            $ctl.BtnFullTest.Content = if ($state.Mode -eq 'FULL') { 'Stop Test' } else { 'Start Full Test' }
-            $ctl.BtnLiveMon.Content  = if ($state.Mode -eq 'MONITOR') { 'Stop Monitor' } else { 'Live 60Hz Monitor' }
+            $ctl.BtnFullTest.Content = if ($state.Mode -eq 'FULL') { if ($isEsNow) { 'Detener Prueba' } else { 'Stop Test' } } else { if ($isEsNow) { 'Iniciar Prueba' } else { 'Start Full Test' } }
+            $ctl.BtnLiveMon.Content  = if ($state.Mode -eq 'MONITOR') { if ($isEsNow) { 'Detener Monitor' } else { 'Stop Monitor' } } else { if ($isEsNow) { 'Monitor 60Hz Vivo' } else { 'Live 60Hz Monitor' } }
             $ctl.BtnOneClick.IsEnabled  = $false
             $ctl.BtnCustomize.IsEnabled = $false
             $ctl.BtnRevert.IsEnabled    = $false
             $ctl.BtnRescanAudit.IsEnabled = $false
         } else {
-            $ctl.BtnFullTest.Content = 'Start Full Test'; $ctl.BtnLiveMon.Content = 'Live 60Hz Monitor'
+            $ctl.BtnFullTest.Content = if ($isEsNow) { 'Iniciar Prueba' } else { 'Start Full Test' }
+            $ctl.BtnLiveMon.Content  = if ($isEsNow) { 'Monitor 60Hz Vivo' } else { 'Live 60Hz Monitor' }
             $ctl.BtnOneClick.IsEnabled  = $true
             $ctl.BtnCustomize.IsEnabled = $true
             $ctl.BtnRevert.IsEnabled    = $true
@@ -2718,8 +2842,10 @@ function Start-WinJitterLabGui {
 
     $win.Add_Closing({ $state.Cancel = $true; $timer.Stop() })
 
+    & $applyUiLanguage $script:UiLang $false
+
     if ($TestGuiLoad) {
-        Write-Host "WPF v4.3 Full Init (Obsidian/Zinc UI + Pure Network-Only Optimizer + Live 9-Point Network Auditor + 60Hz Interpolated Waveform): PASS!"
+        Write-Host "WPF v4.3 Full Init (Obsidian/Zinc UI + Pure Network-Only Optimizer + Live 9-Point Network Auditor + 60Hz Interpolated Waveform + EN/ES i18n): PASS!"
         $win.Close()
         return
     }
