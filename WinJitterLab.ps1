@@ -97,6 +97,7 @@ public sealed class WjlSpeedEngine : IDisposable
         ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | (SecurityProtocolType)12288;
         ServicePointManager.DefaultConnectionLimit = 64;
         ServicePointManager.Expect100Continue = false;
+        ServicePointManager.UseNagleAlgorithm = false;
         var handler = new HttpClientHandler { UseProxy = true, AutomaticDecompression = DecompressionMethods.None };
         _client = new HttpClient(handler);
         _client.Timeout = TimeSpan.FromSeconds(10);
@@ -736,7 +737,7 @@ function Invoke-RestoreSavedDefaultsAction {
 $script:WpfXaml = @"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="WinJitterLab v3.2 - Tactical CS2 &amp; FACEIT Telemetry, Regional Map &amp; Bufferbloat Lab"
+        Title="WinJitterLab v3.3 - Tactical CS2 &amp; FACEIT Telemetry, Regional Map &amp; Bufferbloat Lab"
         Width="1120" Height="740" MinWidth="940" MinHeight="640"
         WindowStartupLocation="CenterScreen"
         Foreground="#F8FAFC" FontFamily="Segoe UI">
@@ -859,7 +860,7 @@ $script:WpfXaml = @"
                 <StackPanel Grid.Column="0" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <TextBlock Text="WinJitterLab" FontSize="20" FontWeight="Bold" Foreground="#38BDF8"/>
-                        <TextBlock Text=" v3.2" FontSize="12" Foreground="#64748B" VerticalAlignment="Bottom" Margin="4,0,10,2"/>
+                        <TextBlock Text=" v3.3" FontSize="12" Foreground="#64748B" VerticalAlignment="Bottom" Margin="4,0,10,2"/>
                         <Border x:Name="AdminBadge" Background="#1E293B" CornerRadius="6" Padding="7,2" VerticalAlignment="Center">
                             <TextBlock x:Name="AdminBadgeText" Text="CHECKING..." FontSize="10" FontWeight="Bold" Foreground="#94A3B8"/>
                         </Border>
@@ -2196,7 +2197,7 @@ function Start-WinJitterLabGui {
     $win.Add_Closing({ $state.Cancel = $true; $timer.Stop() })
 
     if ($TestGuiLoad) {
-        Write-Host "WPF v3.2 Full Init (Regional Auto-Zoom Map + FACEIT/Valve Filters + 5Hz ICMP / 60Hz UI + C# SpeedEngine): PASS!"
+        Write-Host "WPF v3.3 Full Init (Regional Auto-Zoom Map + FACEIT/Valve Filters + Idle/Load Loss Split + 5Hz ICMP / 60Hz UI): PASS!"
         $win.Close()
         return
     }
