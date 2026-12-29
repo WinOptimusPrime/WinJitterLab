@@ -29,7 +29,7 @@ param(
 )
 
 $ErrorActionPreference = 'Continue'
-$script:Version    = '3.0.0'
+$script:Version    = '3.0.1'
 $script:DataDir    = Join-Path $env:USERPROFILE 'WinJitterLab'
 $script:BackupPath = Join-Path $script:DataDir 'original_machine_defaults.json'
 
@@ -168,10 +168,10 @@ public sealed class WjlSpeedEngine : IDisposable
                     bool failed = false;
                     try
                     {
-                        using (var content = new WjlProgressContent(chunk, 4 * 1024 * 1024, n => Interlocked.Add(ref _bytes, n), ct))
+                        using (var content = new WjlProgressContent(chunk, 16 * 1024 * 1024, n => Interlocked.Add(ref _bytes, n), ct))
                         using (var resp = await _client.PostAsync("https://speed.cloudflare.com/__up", content, ct).ConfigureAwait(false))
                         {
-                            // completed 4MB upload chunk
+                            // completed 16MB upload chunk
                         }
                     }
                     catch (OperationCanceledException) { break; }
@@ -734,7 +734,7 @@ function Invoke-RestoreSavedDefaultsAction {
 $script:WpfXaml = @"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="WinJitterLab v3.0 - Tactical CS2 Telemetry, Live World Map &amp; Bufferbloat Lab"
+        Title="WinJitterLab v3.0.1 - Tactical CS2 Telemetry, Live World Map &amp; Bufferbloat Lab"
         Width="1120" Height="740" MinWidth="940" MinHeight="640"
         WindowStartupLocation="CenterScreen"
         Foreground="#F8FAFC" FontFamily="Segoe UI">
@@ -857,7 +857,7 @@ $script:WpfXaml = @"
                 <StackPanel Grid.Column="0" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <TextBlock Text="WinJitterLab" FontSize="20" FontWeight="Bold" Foreground="#38BDF8"/>
-                        <TextBlock Text=" v3.0" FontSize="12" Foreground="#64748B" VerticalAlignment="Bottom" Margin="4,0,10,2"/>
+                        <TextBlock Text=" v3.0.1" FontSize="12" Foreground="#64748B" VerticalAlignment="Bottom" Margin="4,0,10,2"/>
                         <Border x:Name="AdminBadge" Background="#1E293B" CornerRadius="6" Padding="7,2" VerticalAlignment="Center">
                             <TextBlock x:Name="AdminBadgeText" Text="CHECKING..." FontSize="10" FontWeight="Bold" Foreground="#94A3B8"/>
                         </Border>
@@ -1388,7 +1388,7 @@ function Start-WinJitterLabGui {
             $h.PS.Dispose()
         }
         $pool.Close(); $pool.Dispose()
-        $ranked = $ranked | Sort-Object PingMs
+        $ranked = $ranked | Sort-Object @{ Expression = { if ($_.IP -eq '8.8.8.8') { $_.PingMs + 0.8 } else { $_.PingMs } } }
         $S.ServersList = @($ranked)
         if ($ranked.Count -gt 0) {
             $best = $ranked[0]
@@ -1474,7 +1474,7 @@ function Start-WinJitterLabGui {
                 } elseif (($tk % 3 -eq 1) -and $ispHop) {
                     try { $sw.Restart(); $r2 = $ping.Send($ispHop, 250, $buf, $opts); $sw.Stop(); if ($r2.Status -eq 'Success') { $uIsp.Add($sw.Elapsed.TotalMilliseconds); $S.Hop2Text = ("{0:F2} ms" -f $sw.Elapsed.TotalMilliseconds) } } catch {}
                 }
-                $tk++; Start-Sleep -Milliseconds 50
+                $tk++; Start-Sleep -Milliseconds 95
             }
             $uStats = & $calcStats $uList.ToArray(); $uGwStats = & $calcStats $uGw.ToArray(); $uIspStats = & $calcStats $uIsp.ToArray()
             if ($uStats) {
@@ -1505,7 +1505,7 @@ function Start-WinJitterLabGui {
                 if (($tk % 3 -eq 0) -and $gw -and $el -ge 1.0) {
                     try { $sw.Restart(); $r1 = $ping.Send($gw, 300, $buf, $opts); $sw.Stop(); if ($r1.Status -eq 'Success') { $dlGwList.Add($sw.Elapsed.TotalMilliseconds) } } catch {}
                 }
-                $tk++; Start-Sleep -Milliseconds 50
+                $tk++; Start-Sleep -Milliseconds 95
             }
             $dlSec = [Math]::Max(0.5, $dlSw.Elapsed.TotalSeconds); $dlFinalBytes = $engine.TotalBytes; $engine.Stop()
             $S.DlMbps = ($dlFinalBytes * 8.0) / ($dlSec * 1000000.0)
@@ -1539,7 +1539,7 @@ function Start-WinJitterLabGui {
                 if (($tk % 3 -eq 0) -and $gw -and $el -ge 1.0) {
                     try { $sw.Restart(); $r1 = $ping.Send($gw, 300, $buf, $opts); $sw.Stop(); if ($r1.Status -eq 'Success') { $ulGwList.Add($sw.Elapsed.TotalMilliseconds) } } catch {}
                 }
-                $tk++; Start-Sleep -Milliseconds 50
+                $tk++; Start-Sleep -Milliseconds 95
             }
             $ulSec = [Math]::Max(0.5, $ulSw.Elapsed.TotalSeconds); $ulFinalBytes = $engine.TotalBytes; $engine.Stop()
             $S.UlMbps = ($ulFinalBytes * 8.0) / ($ulSec * 1000000.0)
@@ -1604,6 +1604,7 @@ function Start-WinJitterLabGui {
                     $S.Grade, $S.AimGame, $S.AimStream, $S.AimRtc, $uMed, $dlBloatMed, $S.DlMbps, $ulBloatMed, $S.UlMbps))
             }
             $S.Verdict = ($notes -join ' '); $S.ActiveStep = 0; $S.Phase = "${runTag}COMPLETE - Grade $($S.Grade)"
+            if ($uStats) { $S.LivePing = $uStats.Med; $S.AvgJit = $uStats.AvgJit; $S.RfcJit = $uStats.RfcJit }
             $S.Footer  = "${runTag}Finished! CS2 Gaming: $($S.AimGame) | Streaming: $($S.AimStream) | RTC: $($S.AimRtc)"
 
             if ($S.LoopEnabled -and -not $S.Cancel) {
@@ -1928,7 +1929,7 @@ function Start-WinJitterLabGui {
     # --- 60Hz (16ms) Smooth UI + Animated Route Map Timer ---
     $timer = New-Object System.Windows.Threading.DispatcherTimer
     $timer.Interval = [TimeSpan]::FromMilliseconds(16)
-    $serversPopulated = $false; $dispDl = 0.0; $dispUl = 0.0; $smoothYMax = 20.0
+    $uiAnim = @{ Populated = $false; Dl = 0.0; Ul = 0.0; YMax = 20.0 }
 
     $timer.Add_Tick({
         $ctl.TxtPublicIp.Text = $state.PublicIp; $ctl.TxtIsp.Text = $state.Isp; $ctl.TxtEdge.Text = $state.Edge; $ctl.TxtNic.Text = $state.NicText
@@ -1936,7 +1937,7 @@ function Start-WinJitterLabGui {
         if ($state.IspHop)  { $ctl.LblHop2.Text = "ISP HOP ($($state.IspHop))" }
         $ctl.TxtHop1.Text = $state.Hop1Text; $ctl.TxtHop2.Text = $state.Hop2Text; $ctl.TxtHop3.Text = $state.Hop3Text
 
-        if ($state.ServersReady -and -not $serversPopulated) {
+        if ($state.ServersReady -and -not $uiAnim.Populated) {
             $ctl.LstServers.Items.Clear()
             $rank = 1
             foreach ($srv in $state.ServersList) {
@@ -1945,13 +1946,15 @@ function Start-WinJitterLabGui {
                 $rank++
             }
             if ($ctl.LstServers.Items.Count -gt 0) { $ctl.LstServers.SelectedIndex = 0 }
-            $serversPopulated = $true; $state.MapDirty = $true
-        } elseif (-not $state.ServersReady) { $serversPopulated = $false }
+            $uiAnim.Populated = $true; $state.MapDirty = $true
+        } elseif (-not $state.ServersReady) { $uiAnim.Populated = $false }
 
-        $dispDl = $dispDl + ($state.DlMbps - $dispDl) * 0.25; $dispUl = $dispUl + ($state.UlMbps - $dispUl) * 0.25
-        if ([Math]::Abs($dispDl) -lt 0.05) { $dispDl = 0.0 }; if ([Math]::Abs($dispUl) -lt 0.05) { $dispUl = 0.0 }
-        $ctl.TxtDlMbps.Text = ("{0:F1}" -f $dispDl); $ctl.BarDl.Value = [Math]::Min(1200,[Math]::Max(0,$dispDl)); $ctl.TxtDlBloat.Text = $state.DlBloatText
-        $ctl.TxtUlMbps.Text = ("{0:F1}" -f $dispUl); $ctl.BarUl.Value = [Math]::Min(1200,[Math]::Max(0,$dispUl)); $ctl.TxtUlBloat.Text = $state.UlBloatText
+        $uiAnim.Dl = $uiAnim.Dl + ($state.DlMbps - $uiAnim.Dl) * 0.25
+        $uiAnim.Ul = $uiAnim.Ul + ($state.UlMbps - $uiAnim.Ul) * 0.25
+        if ([Math]::Abs($uiAnim.Dl) -lt 0.05) { $uiAnim.Dl = 0.0 }
+        if ([Math]::Abs($uiAnim.Ul) -lt 0.05) { $uiAnim.Ul = 0.0 }
+        $ctl.TxtDlMbps.Text = ("{0:F1}" -f $uiAnim.Dl); $ctl.BarDl.Value = [Math]::Min(1200,[Math]::Max(0,$uiAnim.Dl)); $ctl.TxtDlBloat.Text = $state.DlBloatText
+        $ctl.TxtUlMbps.Text = ("{0:F1}" -f $uiAnim.Ul); $ctl.BarUl.Value = [Math]::Min(1200,[Math]::Max(0,$uiAnim.Ul)); $ctl.TxtUlBloat.Text = $state.UlBloatText
 
         if ($null -ne $state.LivePing) { $ctl.TxtLivePing.Text = ("{0:F1}" -f $state.LivePing) }
         if ($null -ne $state.AvgJit)   { $ctl.TxtLiveJitter.Text = ("Jitter: {0:F2} ms  |  RFC: {1:F2} ms" -f $state.AvgJit, $state.RfcJit) }
@@ -2010,8 +2013,8 @@ function Start-WinJitterLabGui {
             foreach ($v in $pings) { if ($v -gt $peak) { $peak = $v } }
             foreach ($v in $jits)  { if ($v -gt $peak) { $peak = $v } }
             $targetYMax = [Math]::Ceiling(($peak * 1.15) / 5.0) * 5.0
-            $smoothYMax = $smoothYMax + ($targetYMax - $smoothYMax) * 0.16
-            $yMax = [Math]::Max(10.0, $smoothYMax)
+            $uiAnim.YMax = $uiAnim.YMax + ($targetYMax - $uiAnim.YMax) * 0.16
+            $yMax = [Math]::Max(10.0, $uiAnim.YMax)
             $ctl.TxtChartScale.Text = "0-$([int][Math]::Round($yMax))ms"
 
             $padL = 40.0; $padR = 10.0; $padT = 8.0; $padB = 8.0
