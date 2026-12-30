@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    WinJitterLab v4.3 - Fix CS2 Jitter, Packet Loss & Bufferbloat Without an SQM Router
+    WinJitterLab v4.4 - Fix CS2 Jitter, Packet Loss & Bufferbloat Without an SQM Router
     Run directly from PowerShell:
         irm https://raw.githubusercontent.com/WinOptimusPrime/WinJitterLab/main/WinJitterLab.ps1 | iex
 
@@ -30,7 +30,7 @@ param(
 )
 
 $ErrorActionPreference = 'Continue'
-$script:Version    = '4.3.0'
+$script:Version    = '4.4.0'
 $script:DataDir    = Join-Path $env:USERPROFILE 'WinJitterLab'
 $script:BackupPath = Join-Path $script:DataDir 'original_machine_defaults.json'
 
@@ -214,16 +214,32 @@ function Test-IsAdmin {
 }
 
 function Get-ActiveEthernetAdapter {
-    $upNics = Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' }
-    if (-not $upNics) {
-        $upNics = Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' }
+    # Excludes Wi-Fi, VPN, and Virtual adapters FIRST; prefers the physical Ethernet NIC carrying the default IPv4 route (NEVER returns Wi-Fi)
+    $exclRx = 'Wi-Fi|Wireless|802\.11|AX2\d{2}|FastConnect|Bluetooth|Virtual|vEthernet|Hyper-V|VMware|VirtualBox|TAP|TUN|Wintun|Tailscale|WireGuard|NordLynx|Mullvad|WARP|ZeroTier|Radmin|VPN|Loopback'
+    $upNics = @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' })
+    if ($upNics.Count -eq 0) {
+        $upNics = @(Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' })
     }
-    $wired = $upNics | Where-Object {
-        $_.PhysicalMediaType -match '802\.3|Ethernet' -or
-        ($_.InterfaceDescription -notmatch 'Wi-Fi|Wireless|Bluetooth|Virtual|TAP|TUN|WireGuard|ZeroTier')
-    } | Select-Object -First 1
-    if ($wired) { return $wired }
-    return ($upNics | Select-Object -First 1)
+    $candidates = @($upNics | Where-Object {
+        ($_.PhysicalMediaType -notmatch '802\.11|Wireless') -and
+        ($_.NdisPhysicalMedium -notin @(1, 9)) -and
+        ($_.InterfaceDescription -notmatch $exclRx) -and
+        ($_.Name -notmatch 'Wi-Fi|Wireless|Bluetooth|Tailscale|WireGuard|ZeroTier|vEthernet|VPN')
+    })
+    if ($candidates.Count -eq 0) { return $null }
+    if ($candidates.Count -gt 1) {
+        try {
+            $defRoute = Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue |
+                Sort-Object RouteMetric, InterfaceMetric | Select-Object -First 1
+            if ($defRoute) {
+                $byRoute = $candidates | Where-Object { $_.ifIndex -eq $defRoute.InterfaceIndex } | Select-Object -First 1
+                if ($byRoute) { return $byRoute }
+            }
+        } catch {}
+    }
+    $exactWired = $candidates | Where-Object { $_.PhysicalMediaType -match '802\.3|Ethernet' } | Select-Object -First 1
+    if ($exactWired) { return $exactWired }
+    return ($candidates | Select-Object -First 1)
 }
 
 function Get-NicClassRegPath([string]$InterfaceGuid) {
@@ -440,6 +456,10 @@ function Resolve-NicEnumValue($Prop, [string]$DisplayPattern, [string]$FallbackR
         for ($i = 0; $i -lt $Prop.ValidDisplayValues.Count; $i++) {
             if ($Prop.ValidDisplayValues[$i] -match $DisplayPattern) { return [string]$Prop.ValidRegistryValues[$i] }
         }
+        if ($null -ne $FallbackRegVal) {
+            if ($Prop.ValidRegistryValues -contains $FallbackRegVal) { return [string]$FallbackRegVal }
+            return $null
+        }
     }
     return $FallbackRegVal
 }
@@ -465,16 +485,20 @@ function Get-DefaultNetworkOptions {
 
 function Get-NetworkAuditSnapshot {
     $nic = Get-ActiveEthernetAdapter
+    $osInfo = Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue
+    $osBuild = if ($osInfo -and $osInfo.BuildNumber) { [int]$osInfo.BuildNumber } else { 22621 }
+    $supportsBbr2Uro = ($osBuild -ge 22621)
     $disRx = 'disabled|deaktiviert|d.sactiv|deshabilitado|uitgeschakeld|wy.{1,2}czony|desativado|disabilitato|off'
 
     $txVal = $null; $rxVal = $null; $badOffloads = 0; $chkMissing = 0; $hasNic = ($null -ne $nic)
-    $nicRegOk = $false; $nicMsiOk = $true; $irqPriOk = $false; $pacerOff = $true; $extraBindOff = $true
+    $isPciNic = ($hasNic -and ($nic.PnPDeviceID -match '^PCI\\'))
+    $nicRegOk = $false; $nicMsiOk = $true; $irqPriOk = (-not $isPciNic); $pacerOff = $true; $extraBindOff = $true
     $noDelayOk = $false; $dnsCfOk = $false; $linkStr = 'No Active Wired NIC'
 
     if ($nic) {
         $linkStr = "$($nic.Name) ($($nic.LinkSpeed))"
         $props = @(Get-NetAdapterAdvancedProperty -Name $nic.Name -ErrorAction SilentlyContinue)
-        $offloadKeys = @('*InterruptModeration','ITR','*FlowControl','*EEE','EEELinkAdvertisement','AdvancedEEE','EnableGreenEthernet','GreenEthernet','GigaLite','PowerSavingMode','*LsoV2IPv4','*LsoV2IPv6','*RscIPv4','*RscIPv6')
+        $offloadKeys = @('*InterruptModeration','ITR','InterruptModerationRate','*FlowControl','*EEE','EEE','EEELinkAdvertisement','AdvancedEEE','EnableGreenEthernet','GreenEthernet','GigaLite','PowerSavingMode','SipsEnabled','*LsoV2IPv4','*LsoV2IPv6','*RscIPv4','*RscIPv6')
         $chkKeys = @('*IPChecksumOffloadIPv4','*TCPChecksumOffloadIPv4','*TCPChecksumOffloadIPv6','*UDPChecksumOffloadIPv4','*UDPChecksumOffloadIPv6')
         foreach ($p in $props) {
             $kw = [string]$p.RegistryKeyword; $dn = [string]$p.DisplayName; $dv = [string]$p.DisplayValue; $rv = ($p.RegistryValue -join ',')
@@ -484,7 +508,7 @@ function Get-NetworkAuditSnapshot {
                 if ($rv -ne '0' -and $dv -notmatch "^($disRx)$") { $badOffloads++ }
             }
             if ($kw -in $chkKeys) {
-                if ($rv -ne '3' -and $dv -notmatch 'Rx\s*&\s*Tx') { $chkMissing++ }
+                if ($rv -ne '3' -and $dv -notmatch 'Rx\s*(&|and|y|und|et)\s*Tx') { $chkMissing++ }
             }
         }
         $guid = [string]$nic.InterfaceGuid
@@ -493,7 +517,7 @@ function Get-NetworkAuditSnapshot {
             $nr = Get-ItemProperty -Path $nicRegPath -ErrorAction SilentlyContinue
             $nicRegOk = ($nr.PnPCapabilities -eq 24)
         }
-        if ($nic.PnPDeviceID) {
+        if ($isPciNic) {
             $msiPath = "HKLM:\SYSTEM\CurrentControlSet\Enum\$($nic.PnPDeviceID)\Device Parameters\Interrupt Management\MessageSignaledInterruptProperties"
             if (Test-Path $msiPath) {
                 $mp = Get-ItemProperty -Path $msiPath -Name 'MSISupported' -ErrorAction SilentlyContinue
@@ -525,11 +549,11 @@ function Get-NetworkAuditSnapshot {
     $pacingAlways = ($tcpGlob -match 'Pacing\s+Profile\s*:\s*always')
     $rscOff = ($tcpGlob -match "Receive\s+Segment\s+Coalescing\s+State\s*:\s*($disRx)" -or ($tcpGlob -match "Coalescing.*:\s*($disRx)"))
     $udpLines = @(netsh int udp show global 2>$null | Where-Object { $_ -match ':' })
-    $uroOff = ($udpLines.Count -ge 1 -and ($udpLines[0] -match $disRx))
-    $usoOff = ($udpLines.Count -ge 2 -and ($udpLines[1] -match $disRx))
+    $uroOff = if (-not $supportsBbr2Uro) { $true } else { ($udpLines.Count -ge 1 -and ($udpLines[0] -match $disRx)) }
+    $usoOff = ($udpLines.Count -ge 2 -and ($udpLines[1] -match $disRx)) -or ($udpLines.Count -eq 1 -and -not $supportsBbr2Uro -and ($udpLines[0] -match $disRx))
     $v4LbLine = (netsh int ipv4 show global 2>$null | Select-String 'Loopback.*Mtu|Mtu.*Loopback' | Select-Object -First 1) -join ''
     $v6LbLine = (netsh int ipv6 show global 2>$null | Select-String 'Loopback.*Mtu|Mtu.*Loopback' | Select-Object -First 1) -join ''
-    $lbSafe = (($v4LbLine -match $disRx) -and ($v6LbLine -match $disRx))
+    $lbSafe = (($v4LbLine -match $disRx) -and ((-not [System.Net.Sockets.Socket]::OSSupportsIPv6) -or ($v6LbLine -match $disRx)))
 
     $afdReg   = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\AFD\Parameters' -ErrorAction SilentlyContinue
     $mmcssReg = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile' -ErrorAction SilentlyContinue
@@ -543,19 +567,21 @@ function Get-NetworkAuditSnapshot {
     $offOk    = ($hasNic -and $badOffloads -eq 0 -and $chkMissing -eq 0)
     $pwrIrqOk = ($hasNic -and $nicRegOk -and $nicMsiOk -and $irqPriOk)
     $ndisOk   = ($hasNic -and $pacerOff -and $extraBindOff)
-    $bbrOk    = ($cong -eq 'BBR2' -and $pacingAlways -and $lbSafe)
+    $bbrOk    = if ($supportsBbr2Uro) { ($cong -eq 'BBR2' -and $pacingAlways -and $lbSafe) } else { $pacingAlways }
     $udpOk    = ($uroOff -and $usoOff -and $rscOff)
     $dnsTcpOk = ($hasNic -and $noDelayOk -and $dnsCfOk)
     $netRegOk = ($afdReg.FastSendDatagramThreshold -eq 1500 -and $ntiOff -and ($doReg.DODownloadMode -eq 0))
     $hasBak   = (Test-Path $script:BackupPath -ErrorAction SilentlyContinue)
+    $bbrDetail = if ($supportsBbr2Uro) { "TCP:$cong | Pacing=always:$pacingAlways | LoopbackMTU Safe:$lbSafe" } else { "TCP:$cong (Win10 native CUBIC; BBRv2 requires Win11 22H2+) | Pacing=always:$pacingAlways" }
+    $udpDetail = if ($supportsBbr2Uro) { "UDP URO Off:$uroOff | USO Off:$usoOff | TCP RSC Off:$rscOff" } else { "UDP URO:N/A(Win10) | USO Off:$usoOff | TCP RSC Off:$rscOff" }
 
     $checklist = @(
         [PSCustomObject]@{ Category = 'NIC TX & RX Ring Buffers';       Ok = $bufOk;    Detail = "TX=$(if($txVal){$txVal}else{'N/A'}) | RX=$(if($rxVal){$rxVal}else{'N/A'}) (Target: 512 / 512)" },
         [PSCustomObject]@{ Category = 'NIC Offloads, EEE & IntMod Off'; Ok = $offOk;    Detail = "Coalescing/EEE props active: $badOffloads | Missing HW Checksums: $chkMissing" },
-        [PSCustomObject]@{ Category = 'NIC Power, MSI & High IRQ';      Ok = $pwrIrqOk; Detail = "PnPCapabilities=24:$nicRegOk | MSI:$nicMsiOk | DevicePriority=High:$irqPriOk" },
+        [PSCustomObject]@{ Category = 'NIC Power, MSI & High IRQ';      Ok = $pwrIrqOk; Detail = "PnPCapabilities=24:$nicRegOk | MSI:$nicMsiOk | DevicePriority=High:$irqPriOk$(if (-not $isPciNic -and $hasNic) { ' [USB Ethernet]' } else { '' })" },
         [PSCustomObject]@{ Category = 'NDIS Filters (ms_pacer Off)';    Ok = $ndisOk;   Detail = "ms_pacer Off:$pacerOff | LLDP/LLTD/Rspndr Off:$extraBindOff" },
-        [PSCustomObject]@{ Category = 'Safe Win11 BBRv2 (Bg TCP)';      Ok = $bbrOk;    Detail = "TCP:$cong | Pacing=always:$pacingAlways | LoopbackMTU Safe:$lbSafe" },
-        [PSCustomObject]@{ Category = 'UDP URO/USO & TCP RSC Off';      Ok = $udpOk;    Detail = "UDP URO Off:$uroOff | USO Off:$usoOff | TCP RSC Off:$rscOff" },
+        [PSCustomObject]@{ Category = 'Safe Win11 BBRv2 (Bg TCP)';      Ok = $bbrOk;    Detail = $bbrDetail },
+        [PSCustomObject]@{ Category = 'UDP URO/USO & TCP RSC Off';      Ok = $udpOk;    Detail = $udpDetail },
         [PSCustomObject]@{ Category = 'TCP NoDelay & Fast DNS (Opt.)';  Ok = $dnsTcpOk; Detail = "TcpAckFreq/NoDelay=1:$noDelayOk (TCP-only, minimal) | Cloudflare 1.1.1.1:$dnsCfOk" },
         [PSCustomObject]@{ Category = 'Network Throttling, P2P & AFD';  Ok = $netRegOk; Detail = "UpdateP2P Off:$($doReg.DODownloadMode -eq 0) | NetThrottleOff:$ntiOff | AFD=1500:$($afdReg.FastSendDatagramThreshold -eq 1500)" },
         [PSCustomObject]@{ Category = 'Pre-Change Defaults Snapshot';   Ok = $hasBak;   Detail = $(if ($hasBak) { "Saved at original_machine_defaults.json (1-Click Restore ready)" } else { "Will auto-scan & save before first change" }) }
@@ -590,21 +616,27 @@ function Invoke-OneClickOptimizeAction(
     $bakMsg = Save-BaselineOnce -NicName $nic.Name
     Write-AppLog $bakMsg $LogQueue
 
+    $osInfo = Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue
+    $osBuild = if ($osInfo -and $osInfo.BuildNumber) { [int]$osInfo.BuildNumber } else { 22621 }
+    $supportsBbr2Uro = ($osBuild -ge 22621)
+
     $disableKeywords = @(
-        '*InterruptModeration','ITR','*FlowControl','*EEE','EEELinkAdvertisement','AdvancedEEE',
+        '*InterruptModeration','ITR','InterruptModerationRate','*FlowControl','*EEE','EEE','EEELinkAdvertisement','AdvancedEEE',
         'EnableGreenEthernet','GreenEthernet','GigaLite','PowerSavingMode','UltraLowPowerMode','ULPMode',
+        'SipsEnabled','EnableModernStandby','*SelectiveSuspend','WakeUpModeCap','WakeOnMagicPacketFromS5',
         'ReduceSpeedOnPowerDown','PowerDownPll','DMACoalescing','AdaptiveIFS','AutoDisableGigabit',
         'EnableConnectedPowerGating','EnableDynamicPowerGating','*LsoV2IPv4','*LsoV2IPv6','*RscIPv4','*RscIPv6',
         '*PMARPOffload','*PMNSOffload','*WakeOnMagicPacket','WakeOnMagicPacket','*WakeOnPattern','WakeOnPattern',
         'S5WakeOnLan','WakeFromS5','ModernStandbyWoLMagicPacket','EnablePME','WakeOnLink'
     )
-    $disableNameRegex = 'Interrupt Moderation|Flow Control|Energy.?Efficient|Advanced EEE|Green Ethernet|Gigabit Lite|Power Saving|Ultra Low Power|Reduce Speed On Power|DMA Coalescing|Adaptive Inter-Frame|Connected Power Gating|Dynamic Power Gating|Auto Disable Gigabit|Large Send Offload|Segment Coalescing|ARP Offload|NS Offload|Wake on Magic|Wake on Pattern|Shutdown Wake|Wake on Link'
+    $disableNameRegex = 'Interrupt Moderation|Flow Control|Energy.?Efficient|Advanced EEE|Green Ethernet|Gigabit Lite|Power Saving|Ultra Low Power|System Idle Power Saver|Modern Standby|Selective Suspend|Recv Segment Coalescing|Wake Up Mode|Reduce Speed On Power|DMA Coalescing|Adaptive Inter-Frame|Connected Power Gating|Dynamic Power Gating|Auto Disable Gigabit|Large Send Offload|Segment Coalescing|ARP Offload|NS Offload|Wake on Magic|Wake on Pattern|Shutdown Wake|Wake on Link'
     $checksumKeywords = @('*IPChecksumOffloadIPv4','*TCPChecksumOffloadIPv4','*TCPChecksumOffloadIPv6','*UDPChecksumOffloadIPv4','*UDPChecksumOffloadIPv6')
 
     $existing = Get-NetAdapterAdvancedProperty -Name $nic.Name -ErrorAction SilentlyContinue
     $changedCount = 0
-    $vlanProp = $existing | Where-Object { $_.RegistryKeyword -eq 'VlanID' -or $_.DisplayName -match '^VLAN ID$' } | Select-Object -First 1
-    $hasVlan  = ($vlanProp -and ($vlanProp.DisplayValue -match '^[1-9]\d*$'))
+    $vlanProp = $existing | Where-Object { $_.RegistryKeyword -match '^\*?VlanID$' -or $_.DisplayName -match '^VLAN ID$' } | Select-Object -First 1
+    $hasVlan  = (($null -ne $nic.VlanID -and [int]$nic.VlanID -gt 0) -or ($vlanProp -and (($vlanProp.DisplayValue -match '^[1-9]\d*$') -or (($vlanProp.RegistryValue -join ',') -match '^[1-9]\d*$'))))
+    $disEnumRx = '^(Disabled|Off|Deshabilitado|Desactivado|Deaktiviert|D.sactiv.|Disabilitato|Uitgeschakeld)$'
 
     $nicSpeedBps = if ($null -ne $nic.Speed) { [int64]$nic.Speed } else { 0 }
     $isAbove1G   = ($nicSpeedBps -gt 1000000000) -or ($nic.LinkSpeed -match '(2[.,]5|5|10|25|40|100)\s*Gbps')
@@ -626,17 +658,17 @@ function Invoke-OneClickOptimizeAction(
                 continue
             }
             if ($opt.NicOffloads -and ($kw -in $checksumKeywords -or $dn -match '(IPv4|TCP|UDP)\s+Checksum\s+Offload')) {
-                $want = Resolve-NicEnumValue -Prop $prop -DisplayPattern 'Rx\s*&\s*Tx\s*Enabled' -FallbackRegVal '3'
+                $want = Resolve-NicEnumValue -Prop $prop -DisplayPattern 'Rx\s*(&|and|y|und|et)\s*Tx' -FallbackRegVal '3'
                 if ($want -and $curReg -ne $want) { Set-NetAdapterAdvancedProperty -Name $nic.Name -RegistryKeyword $kw -RegistryValue $want -NoRestart -ErrorAction SilentlyContinue; $changedCount++ }
                 continue
             }
             if ($opt.NicOffloads -and ($kw -eq 'WolShutdownLinkSpeed' -or $dn -match 'WOL\s*&\s*Shutdown\s*Link\s*Speed')) {
-                $want = Resolve-NicEnumValue -Prop $prop -DisplayPattern 'Not\s*Speed\s*Down'
+                $want = Resolve-NicEnumValue -Prop $prop -DisplayPattern 'Not\s*Speed\s*Down|No\s*reducir|Nicht\s*herunter'
                 if ($want -and $curReg -ne $want) { Set-NetAdapterAdvancedProperty -Name $nic.Name -RegistryKeyword $kw -RegistryValue $want -NoRestart -ErrorAction SilentlyContinue; $changedCount++ }
                 continue
             }
             if ($opt.NicOffloads -and -not $hasVlan -and ($kw -eq '*PriorityVLANTag' -or $dn -match 'Priority\s*&\s*VLAN')) {
-                $want = Resolve-NicEnumValue -Prop $prop -DisplayPattern 'Disabled' -FallbackRegVal '0'
+                $want = Resolve-NicEnumValue -Prop $prop -DisplayPattern $disEnumRx -FallbackRegVal '0'
                 if ($want -and $curReg -ne $want) { Set-NetAdapterAdvancedProperty -Name $nic.Name -RegistryKeyword $kw -RegistryValue $want -NoRestart -ErrorAction SilentlyContinue; $changedCount++ }
                 continue
             }
@@ -646,7 +678,7 @@ function Invoke-OneClickOptimizeAction(
                 continue
             }
             if ($opt.NicOffloads -and ($kw -in $disableKeywords -or $dn -match $disableNameRegex)) {
-                $want = Resolve-NicEnumValue -Prop $prop -DisplayPattern '^(Disabled|Off)$' -FallbackRegVal '0'
+                $want = Resolve-NicEnumValue -Prop $prop -DisplayPattern $disEnumRx -FallbackRegVal '0'
                 if ($want -and $curReg -ne $want) { Set-NetAdapterAdvancedProperty -Name $nic.Name -RegistryKeyword $kw -RegistryValue $want -NoRestart -ErrorAction SilentlyContinue; $changedCount++ }
             }
         }
@@ -661,7 +693,8 @@ function Invoke-OneClickOptimizeAction(
             Set-ItemProperty -Path $nicRegPath -Name 'PnPCapabilities' -Value 24 -Type DWord -ErrorAction SilentlyContinue
             if (Get-ItemProperty -Path $nicRegPath -Name 'PowerDownPll' -ErrorAction SilentlyContinue) { Set-ItemProperty -Path $nicRegPath -Name 'PowerDownPll' -Value '0' -ErrorAction SilentlyContinue }
         }
-        if ($nic.PnPDeviceID) {
+        # Only configure PCI Interrupt Management for true PCI/PCIe NICs (skip USB-Ethernet adapters!)
+        if ($nic.PnPDeviceID -and ($nic.PnPDeviceID -match '^PCI\\')) {
             $nicMsiPath = "HKLM:\SYSTEM\CurrentControlSet\Enum\$($nic.PnPDeviceID)\Device Parameters\Interrupt Management\MessageSignaledInterruptProperties"
             if (Test-Path $nicMsiPath) {
                 Set-ItemProperty -Path $nicMsiPath -Name 'MSISupported' -Value 1 -Type DWord -ErrorAction SilentlyContinue
@@ -685,14 +718,14 @@ function Invoke-OneClickOptimizeAction(
 
     if ($opt.UdpAfdMmcss) {
         Write-AppLog "Applying network-only OS stack: UDP URO/USO off, Packet Coalescing off, TCP RSS on/RSC off, Update P2P off, NetBIOS off & network throttling/AFD/TcpNoDelay..." $LogQueue
-        netsh int tcp set global rss=enabled | Out-Null
-        netsh int tcp set heuristics disabled | Out-Null
-        netsh int tcp set global rsc=disabled | Out-Null
-        netsh int udp set global uro=disabled | Out-Null
-        netsh int udp set global uso=disabled | Out-Null
-        netsh int teredo set state disabled | Out-Null
-        netsh int isatap set state disabled | Out-Null
-        netsh int 6to4 set state disabled | Out-Null
+        netsh int tcp set global rss=enabled 2>$null | Out-Null
+        netsh int tcp set heuristics disabled 2>$null | Out-Null
+        netsh int tcp set global rsc=disabled 2>$null | Out-Null
+        if ($supportsBbr2Uro) { netsh int udp set global uro=disabled 2>$null | Out-Null }
+        netsh int udp set global uso=disabled 2>$null | Out-Null
+        netsh int teredo set state disabled 2>$null | Out-Null
+        netsh int isatap set state disabled 2>$null | Out-Null
+        netsh int 6to4 set state disabled 2>$null | Out-Null
         Set-NetOffloadGlobalSetting -PacketCoalescingFilter Disabled -ErrorAction SilentlyContinue
 
         if ($guid) {
@@ -737,28 +770,42 @@ function Invoke-OneClickOptimizeAction(
 
     $bbrNote = 'TCP unchanged'
     if ($opt.TcpBbr2Pacing) {
-        Write-AppLog "Applying Safe Win11 BBRv2 + Kernel Pacing (always) + loopbacklargemtu=disable..." $LogQueue
-        netsh int ipv4 set global loopbacklargemtu=disable | Out-Null
-        netsh int ipv6 set global loopbacklargemtu=disable | Out-Null
-        netsh int tcp set global autotuninglevel=normal | Out-Null
-        netsh int tcp set global ecncapability=disabled | Out-Null
-        netsh int tcp set global pacingprofile=always | Out-Null
-        netsh int tcp set supplemental Template=Internet CongestionProvider=bbr2 | Out-Null
-        netsh int tcp set supplemental Template=InternetCustom CongestionProvider=bbr2 | Out-Null
+        netsh int tcp set global autotuninglevel=normal 2>$null | Out-Null
+        netsh int tcp set global ecncapability=disabled 2>$null | Out-Null
+        netsh int tcp set global pacingprofile=always 2>$null | Out-Null
+        if ($supportsBbr2Uro) {
+            Write-AppLog "Applying Safe Win11 BBRv2 + Kernel Pacing (always) + loopbacklargemtu=disable..." $LogQueue
+            netsh int ipv4 set global loopbacklargemtu=disable 2>$null | Out-Null
+            if ([System.Net.Sockets.Socket]::OSSupportsIPv6) {
+                netsh int ipv6 set global loopbacklargemtu=disable 2>$null | Out-Null
+            }
+            netsh int tcp set supplemental Template=Internet CongestionProvider=bbr2 2>$null | Out-Null
+            netsh int tcp set supplemental Template=InternetCustom CongestionProvider=bbr2 2>$null | Out-Null
 
-        Write-AppLog "Running 6 live IPv4/IPv6 loopback safety tests (Steam/Discord protection)..." $LogQueue
-        $allPass = $true
-        foreach ($addr in @([System.Net.IPAddress]::Loopback, [System.Net.IPAddress]::IPv6Loopback)) {
-            foreach ($sz in @(4096, 65536, 262144)) { if (-not (Test-LoopbackTcp -Addr $addr -SizeBytes $sz)) { $allPass = $false } }
-        }
-        $bbrNote = 'Safe BBRv2 + Pacing=always (6/6 loopback PASS)'
-        if (-not $allPass) {
-            Write-AppLog "Loopback stress check failed -> auto-rolling back BBRv2 to CUBIC safely." $LogQueue
-            netsh int tcp set supplemental Template=Internet CongestionProvider=cubic | Out-Null
-            netsh int tcp set supplemental Template=InternetCustom CongestionProvider=cubic | Out-Null
-            netsh int ipv4 set global loopbacklargemtu=enable | Out-Null
-            netsh int ipv6 set global loopbacklargemtu=enable | Out-Null
-            $bbrNote = 'CUBIC kept (auto-rolled back BBRv2 for loopback safety)'
+            $verifyInet = Get-NetTCPSetting -SettingName 'Internet' -ErrorAction SilentlyContinue
+            $allPass = ($verifyInet -and ([string]$verifyInet.CongestionProvider -ieq 'BBR2'))
+            $lbAddrs = @([System.Net.IPAddress]::Loopback)
+            if ([System.Net.Sockets.Socket]::OSSupportsIPv6) { $lbAddrs += [System.Net.IPAddress]::IPv6Loopback }
+            if ($allPass) {
+                Write-AppLog "Running $($lbAddrs.Count * 3) live loopback safety tests (Steam/Discord protection)..." $LogQueue
+                foreach ($addr in $lbAddrs) {
+                    foreach ($sz in @(4096, 65536, 262144)) { if (-not (Test-LoopbackTcp -Addr $addr -SizeBytes $sz)) { $allPass = $false } }
+                }
+            }
+            $bbrNote = "Safe BBRv2 + Pacing=always ($($lbAddrs.Count * 3)/$($lbAddrs.Count * 3) loopback PASS)"
+            if (-not $allPass) {
+                Write-AppLog "BBRv2 unsupported or loopback stress check failed -> auto-rolling back to CUBIC safely." $LogQueue
+                netsh int tcp set supplemental Template=Internet CongestionProvider=cubic 2>$null | Out-Null
+                netsh int tcp set supplemental Template=InternetCustom CongestionProvider=cubic 2>$null | Out-Null
+                netsh int ipv4 set global loopbacklargemtu=enable 2>$null | Out-Null
+                if ([System.Net.Sockets.Socket]::OSSupportsIPv6) {
+                    netsh int ipv6 set global loopbacklargemtu=enable 2>$null | Out-Null
+                }
+                $bbrNote = 'CUBIC kept (auto-rolled back BBRv2 for safety)'
+            }
+        } else {
+            Write-AppLog "Windows Build $osBuild (<22621) - keeping native CUBIC + Kernel Pacing (always) (BBRv2 requires Win11 22H2+)." $LogQueue
+            $bbrNote = 'Win10 native CUBIC + Pacing=always'
         }
     }
     $bngNote = if ($DetectedOverProvisioned1GBng) { ' + 1.0G ISP-BNG bypass' } else { '' }
@@ -1619,6 +1666,7 @@ function Start-WinJitterLabGui {
         Gateway       = $null
         IspHop        = $null
         LinkSpeed     = ''
+        LinkSpeedBps  = [int64]0
         DetectedBng1G = $false
         UserLat       = 52.37
         UserLon       = 4.90
@@ -1755,7 +1803,11 @@ function Start-WinJitterLabGui {
         )
         if ($ans -eq [Windows.MessageBoxResult]::Yes) {
             try {
-                Start-Process -FilePath 'powershell.exe' -Verb RunAs -ArgumentList "-NoProfile -ExecutionPolicy Bypass -Command `"irm https://raw.githubusercontent.com/WinOptimusPrime/WinJitterLab/main/WinJitterLab.ps1 | iex`""
+                if ($PSCommandPath -and (Test-Path $PSCommandPath)) {
+                    Start-Process -FilePath 'powershell.exe' -Verb RunAs -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`""
+                } else {
+                    Start-Process -FilePath 'powershell.exe' -Verb RunAs -ArgumentList "-NoProfile -ExecutionPolicy Bypass -Command `"irm https://raw.githubusercontent.com/WinOptimusPrime/WinJitterLab/main/WinJitterLab.ps1 | iex`""
+                }
                 $win.Close()
             } catch {}
         }
@@ -1768,15 +1820,22 @@ function Start-WinJitterLabGui {
         [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
         $S.Footer = 'Detecting Public IP, geolocation, nearest edge & network topology...'
         try {
-            $upNics = Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' }
-            if (-not $upNics) { $upNics = Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' } }
-            $nic = $upNics | Where-Object { $_.PhysicalMediaType -match '802\.3|Ethernet' -or $_.InterfaceDescription -notmatch 'Wi-Fi|Wireless|Virtual|TAP|TUN' } | Select-Object -First 1
-            if (-not $nic) { $nic = $upNics | Select-Object -First 1 }
+            $nic = Get-ActiveEthernetAdapter
             if ($nic) {
                 $S.NicText = "$($nic.Name) ($($nic.LinkSpeed))"
                 $S.LinkSpeed = [string]$nic.LinkSpeed
+                $S.LinkSpeedBps = if ($null -ne $nic.Speed) { [int64]$nic.Speed } else { [int64]0 }
                 $cfg = Get-NetIPConfiguration -InterfaceIndex $nic.ifIndex -ErrorAction SilentlyContinue
                 if ($cfg -and $cfg.IPv4DefaultGateway) { $S.Gateway = ($cfg.IPv4DefaultGateway | Select-Object -First 1).NextHop }
+            } else {
+                $wifiOnly = Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' } | Select-Object -First 1
+                if ($wifiOnly) {
+                    $S.NicText = "Wi-Fi: $($wifiOnly.Name) ($($wifiOnly.LinkSpeed)) [Use Ethernet]"
+                    $S.LinkSpeed = [string]$wifiOnly.LinkSpeed
+                    $S.LinkSpeedBps = if ($null -ne $wifiOnly.Speed) { [int64]$wifiOnly.Speed } else { [int64]0 }
+                    $cfg = Get-NetIPConfiguration -InterfaceIndex $wifiOnly.ifIndex -ErrorAction SilentlyContinue
+                    if ($cfg -and $cfg.IPv4DefaultGateway) { $S.Gateway = ($cfg.IPv4DefaultGateway | Select-Object -First 1).NextHop }
+                }
             }
         } catch {}
 
@@ -2081,7 +2140,8 @@ function Start-WinJitterLabGui {
                 $notes.Add(("PON fiber DBA detected (LAN {0:F2}ms -> ISP Hop {1:F2}ms: normal ~1-2ms optical upstream scheduling)." -f $uGwStats.Spread95, $uIspStats.Spread95))
             }
             if ($dlBloatP95 -gt 12 -and $dlGwStats -and $uGwStats -and ($dlGwStats.P95 - $uGwStats.P95) -lt 3) {
-                if ($S.LinkSpeed -match '2\.5 Gbps|5 Gbps|10 Gbps' -and $S.DlMbps -gt 940 -and $S.DlMbps -lt 1300) {
+                $isMultiGigLink = (($S.LinkSpeedBps -gt 1000000000) -or ($S.LinkSpeed -match '(2[.,]5|5|10|25|40|100)\s*Gbps'))
+                if ($isMultiGigLink -and $S.DlMbps -gt 940 -and $S.DlMbps -lt 1300) {
                     $S.DetectedBng1G = $true
                     $notes.Add(("Over-provisioned ~1G ISP BNG bloat detected (+{0:F0}ms P95)! Click '1-Click Optimize' to auto-bypass it." -f $dlBloatP95))
                 } else {
