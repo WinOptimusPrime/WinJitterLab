@@ -1,18 +1,20 @@
 <#
 .SYNOPSIS
-    WinJitterLab v4.4 - Fix CS2 Jitter, Packet Loss & Bufferbloat Without an SQM Router
+    WinJitterLab v4.7 - Standalone Network-Only Tweaks & One-Way UDP Jitter Lab (No OS/CPU/GPU Changes)
     Run directly from PowerShell:
         irm https://raw.githubusercontent.com/WinOptimusPrime/WinJitterLab/main/WinJitterLab.ps1 | iex
 
 .DESCRIPTION
-    Single-file, zero-dependency, anti-cheat-safe Windows 10/11 60Hz telemetry dashboard & strictly network-only optimizer:
-      - Auto-Zoom Regional Route Map with 22 live-verified FACEIT & Valve CS2 relays,
-        animated 60Hz packet arc, Haversine distance & fiber speed-of-light readout
+    Single-file, zero-dependency, anti-cheat-safe Windows 10/11 network-only optimizer & telemetry suite:
+      - Native C# One-Way UDP/123 Engine (RFC 5905 T2-T1 Upload & T4-T3 Download hardware timestamps)
+        separating true one-way Upload (UL) and Download (DL) UDP jitter + direct PON DBA detection
+      - Zero False-Positive Packet Loss: true loss measured strictly over One-Way UDP/123 so
+        ICMP rate-limiting on Valve Germany / FACEIT relays never causes fake packet loss
+      - Minimalist Top-Menu Obsidian UI (all menus & actions cleanly on top, zero bottom repetition)
+      - Auto-Zoom Regional Route Map with Cloudflare/Google One-Way UDP + 22 FACEIT & Valve CS2 relays
       - Native C# async 3-Phase SpeedEngine (1. Unloaded -> 2. Download Load -> 3. Upload Load)
-      - 60Hz interpolated Ping & Jitter waveform (5Hz rate-limit-safe ICMP) + Percentile Range Bars (Min/Med/P95)
-      - Live 9-Point CS2 Network & Bufferbloat Auditor (locale-independent) + 0-100% Readiness Score
-      - Network Quality Ratings (CS2 Gaming, Streaming, Voice/RTC) + Bloat Grade
-      - Modular 1-Click Optimize (CS2 Optimal, strictly network-only) + Customize modal + exact pre-change Restore
+      - Live 9-Point CS2 Network & Bufferbloat Auditor + Modular 1-Click Network Optimize & exact JSON Restore
+      - Looking for All-in-One Windows 11 + GPU Auto-OC + BIOS/RAM + Network Lab? See WindowsHero.
 
 .NOTES
     License: MIT
@@ -26,11 +28,14 @@ param(
     [switch]$AuditOnly,
     [switch]$Revert,
     [switch]$TestGuiLoad,
-    [switch]$TestEngine
+    [switch]$TestEngine,
+    [switch]$LightTheme,
+    [switch]$DarkTheme,
+    [string]$CapturePng = ''
 )
 
 $ErrorActionPreference = 'Continue'
-$script:Version    = '4.4.0'
+$script:Version    = '4.7.1'
 $script:DataDir    = Join-Path $env:USERPROFILE 'WinJitterLab'
 $script:BackupPath = Join-Path $script:DataDir 'original_machine_defaults.json'
 
@@ -43,9 +48,11 @@ if (-not (Test-Path $script:DataDir)) {
 if (-not ('WjlSpeedEngine' -as [type])) {
     $csCode = @'
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Net.Http;
+using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -199,6 +206,149 @@ public sealed class WjlSpeedEngine : IDisposable
 
     public void Dispose() { Stop(); }
 }
+
+public sealed class WjlUdpSample
+{
+    public bool Success;
+    public double RttMs;
+    public double UpRawMs;
+    public double DnRawMs;
+    public double ServerProcMs;
+}
+
+public sealed class WjlOneWayStats
+{
+    public int Count;
+    public double SpreadP95;
+    public double AvgJit;
+    public double P95Jit;
+    public double RfcJit;
+    public double MaxAboveMin;
+}
+
+public sealed class WjlUdpOneWayProbe : IDisposable
+{
+    private Socket _sock;
+    private readonly byte[] _req = new byte[48];
+    private readonly byte[] _resp = new byte[64];
+    private readonly long _qpcOrigin;
+    private readonly double _qpcFreq;
+    private ushort _seq;
+
+    public string TargetIp { get; private set; }
+
+    public WjlUdpOneWayProbe(string ipStr, int timeoutMs = 900, int preferredSrcPort = 27017)
+    {
+        TargetIp = ipStr;
+        _qpcOrigin = Stopwatch.GetTimestamp();
+        _qpcFreq = Stopwatch.Frequency;
+        _sock = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+        _sock.ReceiveTimeout = timeoutMs;
+        try { _sock.DontFragment = true; } catch { }
+        if (preferredSrcPort > 0)
+        {
+            try { _sock.Bind(new IPEndPoint(IPAddress.Any, preferredSrcPort)); }
+            catch { _sock.Bind(new IPEndPoint(IPAddress.Any, 0)); }
+        }
+        _sock.Connect(new IPEndPoint(IPAddress.Parse(ipStr), 123));
+    }
+
+    private static double ParseNtpMs(byte[] b, int off)
+    {
+        uint sec = ((uint)b[off] << 24) | ((uint)b[off + 1] << 16) | ((uint)b[off + 2] << 8) | b[off + 3];
+        uint frc = ((uint)b[off + 4] << 24) | ((uint)b[off + 5] << 16) | ((uint)b[off + 6] << 8) | b[off + 7];
+        return (((long)sec - 3970000000L) + frc / 4294967296.0) * 1000.0;
+    }
+
+    public WjlUdpSample ProbeOnce()
+    {
+        var res = new WjlUdpSample();
+        if (_sock == null) return res;
+        ushort id = ++_seq;
+        Array.Clear(_req, 0, 48);
+        _req[0] = 0x23; // LI=0, VN=4, Mode=3 (Client)
+        _req[40] = 0x57; _req[41] = 0x4A; // 'W','J'
+        _req[42] = (byte)(id >> 8);
+        _req[43] = (byte)(id & 0xFF);
+        try
+        {
+            long q1 = Stopwatch.GetTimestamp();
+            _sock.Send(_req);
+            int n = _sock.Receive(_resp);
+            long q4 = Stopwatch.GetTimestamp();
+            if (n >= 48 && _resp[24] == 0x57 && _resp[25] == 0x4A && _resp[26] == _req[42] && _resp[27] == _req[43])
+            {
+                double t1 = (q1 - _qpcOrigin) * 1000.0 / _qpcFreq;
+                double t4 = (q4 - _qpcOrigin) * 1000.0 / _qpcFreq;
+                double t2 = ParseNtpMs(_resp, 32);
+                double t3 = ParseNtpMs(_resp, 40);
+                double sp = t3 - t2;
+                if (sp >= -0.5 && sp < 15.0)
+                {
+                    double rtt = (t4 - t1) - sp;
+                    if (rtt >= 0.05 && rtt < 2000.0)
+                    {
+                        res.Success = true;
+                        res.RttMs = rtt;
+                        res.UpRawMs = t2 - t1;
+                        res.DnRawMs = t4 - t3;
+                        res.ServerProcMs = sp;
+                    }
+                }
+            }
+        }
+        catch { }
+        return res;
+    }
+
+    public static WjlOneWayStats ComputeOneWay(double[] rawVals)
+    {
+        var st = new WjlOneWayStats();
+        if (rawVals == null || rawVals.Length < 2) return st;
+        int n = rawVals.Length;
+        st.Count = n;
+
+        // Detrend linear PC crystal clock drift so SpreadP95 reflects pure one-way network variance
+        double mx = (n - 1) / 2.0, my = 0;
+        for (int i = 0; i < n; i++) my += rawVals[i];
+        my /= n;
+        double num = 0, den = 0;
+        for (int i = 0; i < n; i++) { double dx = i - mx; num += dx * (rawVals[i] - my); den += dx * dx; }
+        double slope = den > 0 ? num / den : 0;
+
+        double[] w = new double[n];
+        double minV = double.MaxValue;
+        for (int i = 0; i < n; i++) { w[i] = rawVals[i] - slope * i; if (w[i] < minV) minV = w[i]; }
+        for (int i = 0; i < n; i++) w[i] -= minV;
+
+        double[] s = new double[n];
+        Array.Copy(w, s, n);
+        Array.Sort(s);
+        st.SpreadP95 = s[Math.Min(n - 1, (int)(n * 0.95))];
+        st.MaxAboveMin = s[n - 1];
+
+        double[] diffs = new double[n - 1];
+        double sum = 0, rfc = 0;
+        for (int i = 1; i < n; i++)
+        {
+            double d = Math.Abs(w[i] - w[i - 1]);
+            diffs[i - 1] = d;
+            sum += d;
+            rfc += (d - rfc) / 16.0;
+        }
+        Array.Sort(diffs);
+        st.AvgJit = sum / diffs.Length;
+        st.P95Jit = diffs[Math.Min(diffs.Length - 1, (int)(diffs.Length * 0.95))];
+        st.RfcJit = rfc;
+        return st;
+    }
+
+    public void Dispose()
+    {
+        try { if (_sock != null) _sock.Close(); } catch { }
+        _sock = null;
+    }
+}
 '@
     Add-Type -TypeDefinition $csCode -ReferencedAssemblies @('System.Net.Http') -ErrorAction Stop
 }
@@ -213,9 +363,60 @@ function Test-IsAdmin {
     return $p.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 
+function Test-IsTetherOrUsbAdapter {
+    # True for phone-tethering network adapters (e.g. "Apple Mobile Device Ethernet" for iPhone USB tethering,
+    # Android RNDIS/NCM) and mobile broadband. These must never be selected, tuned or restarted.
+    # Other USB network adapters, such as USB Ethernet dongles, are still tuned.
+    param(
+        $Adapter = $null,
+        [string]$Name = '',
+        [string]$InterfaceDescription = '',
+        [string]$PnPDeviceID = ''
+    )
+    $tetherRx = 'Apple|iPhone|iPad|Apple Mobile Device|Remote NDIS|RNDIS|Android|Tether|Samsung Mobile|Mobile Broadband|Cellular|WWAN|(Pixel|Galaxy|Xiaomi|Redmi|POCO|Huawei|Honor|OnePlus|Motorola|Xperia|OPPO|Phone|Mobile).*NCM\b'
+    $nm = $Name; $desc = $InterfaceDescription; $pnp = $PnPDeviceID; $medium = $null
+    if ($Adapter) {
+        try { if (-not $nm)   { $nm   = [string]$Adapter.Name } } catch {}
+        try { if (-not $desc) { $desc = [string]$Adapter.InterfaceDescription } } catch {}
+        try { if (-not $pnp)  { $pnp  = [string]$Adapter.PnPDeviceID } } catch {}
+        try { $medium = $Adapter.NdisPhysicalMedium } catch {}
+    }
+    if ($desc -and ($desc -match $tetherRx)) { return $true }
+    if ($nm -and ($nm -match $tetherRx)) { return $true }
+    # Phone vendors only. CDC-NCM ("UsbNcm Host Device") is a generic driver name also used by some USB Ethernet dongles,
+    # so a generic NCM adapter is skipped only when its USB vendor ID belongs to a phone manufacturer.
+    # Apple 05AC, Google 18D1, Samsung 04E8, Xiaomi 2717, OnePlus 2A70, Motorola 22B8, Huawei 12D1, Sony 0FCE, LG 1004.
+    $phoneVidRx = '^USB\\VID_(05AC|18D1|04E8|2717|2A70|22B8|12D1|0FCE|1004)(&|\\|$)'
+    # Known wired USB Ethernet adapters from those vendors: Apple USB Ethernet Adapter (A1277), Xiaomi 100Mbps Network Card Adapter
+    $usbEthernetRx = '^USB\\VID_(05AC&PID_1402|2717&PID_0011)(&|\\|$)'
+    if ($pnp -and ($pnp -match $phoneVidRx) -and ($pnp -notmatch $usbEthernetRx)) { return $true }
+    try { if ($null -ne $medium -and "$medium" -ne '' -and ([int]$medium -eq 8)) { return $true } } catch {}
+    return $false
+}
+
+function Test-SavedAdapterIsTetherOrUsb {
+    # Restore guard: resolves the adapter recorded in a baseline (by InterfaceGuid when saved, otherwise by name)
+    # and re-checks the phone-tethering exclusion on the live adapter before anything is modified or restarted.
+    param([string]$InterfaceGuid = '', [string]$Name = '', [string]$PnPDeviceID = '')
+    $live = $null
+    try {
+        $all = @(Get-NetAdapter -IncludeHidden -ErrorAction SilentlyContinue)
+        if ($all.Count -eq 0) { $all = @(Get-NetAdapter -ErrorAction SilentlyContinue) }
+        if ($InterfaceGuid) {
+            $live = $all | Where-Object { ([string]$_.InterfaceGuid).Trim('{}') -ieq $InterfaceGuid.Trim('{}') } | Select-Object -First 1
+        }
+        if (-not $live -and $Name) {
+            $live = $all | Where-Object { $_.Name -eq $Name } | Select-Object -First 1
+        }
+    } catch { $live = $null }
+    if ($live) { return (Test-IsTetherOrUsbAdapter -Adapter $live) }
+    # Adapter not present right now: fall back to the identifiers stored in the baseline
+    return (Test-IsTetherOrUsbAdapter -Name $Name -PnPDeviceID $PnPDeviceID)
+}
+
 function Get-ActiveEthernetAdapter {
     # Excludes Wi-Fi, VPN, and Virtual adapters FIRST; prefers the physical Ethernet NIC carrying the default IPv4 route (NEVER returns Wi-Fi)
-    $exclRx = 'Wi-Fi|Wireless|802\.11|AX2\d{2}|FastConnect|Bluetooth|Virtual|vEthernet|Hyper-V|VMware|VirtualBox|TAP|TUN|Wintun|Tailscale|WireGuard|NordLynx|Mullvad|WARP|ZeroTier|Radmin|VPN|Loopback'
+    $exclRx = 'Wi-Fi|Wireless|802\.11|AX2\d{2}|FastConnect|Bluetooth|Virtual|vEthernet|Hyper-V|VMware|VirtualBox|TAP|TUN|Wintun|Tailscale|WireGuard|NordLynx|Mullvad|WARP|ZeroTier|Radmin|VPN|Loopback|Apple Mobile Device|Remote NDIS|RNDIS|Android|Samsung Mobile|Mobile Broadband|Cellular|WWAN|Tether'
     $upNics = @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' })
     if ($upNics.Count -eq 0) {
         $upNics = @(Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' })
@@ -224,7 +425,8 @@ function Get-ActiveEthernetAdapter {
         ($_.PhysicalMediaType -notmatch '802\.11|Wireless') -and
         ($_.NdisPhysicalMedium -notin @(1, 9)) -and
         ($_.InterfaceDescription -notmatch $exclRx) -and
-        ($_.Name -notmatch 'Wi-Fi|Wireless|Bluetooth|Tailscale|WireGuard|ZeroTier|vEthernet|VPN')
+        ($_.Name -notmatch 'Wi-Fi|Wireless|Bluetooth|Tailscale|WireGuard|ZeroTier|vEthernet|VPN') -and
+        (-not (Test-IsTetherOrUsbAdapter -Adapter $_))
     })
     if ($candidates.Count -eq 0) { return $null }
     if ($candidates.Count -gt 1) {
@@ -240,6 +442,79 @@ function Get-ActiveEthernetAdapter {
     $exactWired = $candidates | Where-Object { $_.PhysicalMediaType -match '802\.3|Ethernet' } | Select-Object -First 1
     if ($exactWired) { return $exactWired }
     return ($candidates | Select-Object -First 1)
+}
+
+function Get-AnyPhysicalEthernetAdapter {
+    # Prefers active Up wired Ethernet; falls back to installed disconnected physical Ethernet NIC (e.g. when temporarily on Wi-Fi)
+    $active = Get-ActiveEthernetAdapter
+    if ($active) { return $active }
+    $exclRx = 'Wi-Fi|Wireless|802\.11|AX2\d{2}|FastConnect|Bluetooth|Virtual|vEthernet|Hyper-V|VMware|VirtualBox|TAP|TUN|Wintun|Tailscale|WireGuard|NordLynx|Mullvad|WARP|ZeroTier|Radmin|VPN|Loopback|Apple Mobile Device|Remote NDIS|RNDIS|Android|Samsung Mobile|Mobile Broadband|Cellular|WWAN|Tether'
+    $allPhys = @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object {
+        ($_.PhysicalMediaType -notmatch '802\.11|Wireless') -and
+        ($_.NdisPhysicalMedium -notin @(1, 9)) -and
+        ($_.InterfaceDescription -notmatch $exclRx) -and
+        ($_.Name -notmatch 'Wi-Fi|Wireless|Bluetooth|Tailscale|WireGuard|ZeroTier|vEthernet|VPN') -and
+        (-not (Test-IsTetherOrUsbAdapter -Adapter $_))
+    })
+    if ($allPhys.Count -eq 0) { return $null }
+    $enabledWired = $allPhys | Where-Object { $_.Status -ne 'Disabled' -and $_.PhysicalMediaType -match '802\.3|Ethernet' } | Select-Object -First 1
+    if ($enabledWired) { return $enabledWired }
+    $enabledAny = $allPhys | Where-Object { $_.Status -ne 'Disabled' } | Select-Object -First 1
+    if ($enabledAny) { return $enabledAny }
+    return ($allPhys | Select-Object -First 1)
+}
+
+function Get-ActiveWifiAdapter {
+    $wifi = Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object {
+        $_.Status -eq 'Up' -and (
+            $_.PhysicalMediaType -match '802\.11|Wireless' -or
+            $_.NdisPhysicalMedium -in @(1, 9) -or
+            $_.InterfaceDescription -match 'Wi-Fi|Wireless|802\.11|AX2\d{2}|FastConnect'
+        )
+    } | Select-Object -First 1
+    return $wifi
+}
+
+function Test-IsLaptopDevice {
+    try {
+        $enc = Get-CimInstance Win32_SystemEnclosure -ErrorAction SilentlyContinue
+        foreach ($e in @($enc)) {
+            foreach ($ct in @($e.ChassisTypes)) {
+                if ([int]$ct -in @(8, 9, 10, 11, 14, 30, 31, 32)) { return $true }
+            }
+        }
+        $cs = Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($cs -and ([int]$cs.PCSystemType -in @(2, 8))) { return $true }
+        $bats = @(Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue)
+        if ($bats.Count -gt 0) {
+            $nonUps = @($bats | Where-Object { ("$($_.Name) $($_.Description)") -notmatch 'UPS' })
+            if ($nonUps.Count -gt 0) { return $true }
+        }
+    } catch {}
+    return $false
+}
+
+function Get-CpuRssEligibility {
+    $phys = 0; $logi = 0; $cpuName = ''
+    try {
+        $cpus = @(Get-CimInstance Win32_Processor -ErrorAction SilentlyContinue)
+        foreach ($c in $cpus) {
+            $phys += [int]$c.NumberOfCores
+            $logi += [int]$c.NumberOfLogicalProcessors
+            if (-not $cpuName -and $c.Name) { $cpuName = [string]$c.Name }
+        }
+    } catch {}
+    if ($logi -le 0) { $logi = [Environment]::ProcessorCount }
+    if ($phys -le 0) { $phys = [int][Math]::Max(1, [Math]::Floor($logi / 2)) }
+    $is6PHybrid = ($cpuName -match 'i5-1[234]\d{2}|Ultra\s+5\s+2\d{2}|Ultra\s+[579]\s+1\d{2}H')
+    $eligible = (-not $is6PHybrid) -and ($phys -ge 8) -and ($logi -ge 16) -and ($logi -le 63)
+    $baseCpu = if ($logi -gt $phys) { 2 } else { 1 }
+    return [PSCustomObject]@{
+        Eligible          = $eligible
+        BaseCpu           = $baseCpu
+        PhysicalCores     = $phys
+        LogicalProcessors = $logi
+    }
 }
 
 function Get-NicClassRegPath([string]$InterfaceGuid) {
@@ -363,9 +638,16 @@ function Compute-CloudflareAimAndGrade(
 
 #region --- Pre-Change Snapshot, Universal 1-Click Optimizer & Exact Restore ---
 
-function Save-BaselineOnce([string]$NicName) {
-    if (Test-Path $script:BackupPath) { return "Original defaults already preserved at $script:BackupPath" }
-    $nic = Get-NetAdapter -Name $NicName -ErrorAction SilentlyContinue
+function Save-BaselineOnce([string]$NicName = '') {
+    if (Test-Path $script:BackupPath) {
+        try { [System.IO.File]::SetAttributes($script:BackupPath, [System.IO.FileAttributes]::ReadOnly) } catch {}
+        return "Original defaults already preserved at $script:BackupPath (locked ReadOnly)"
+    }
+    $nic = if ($NicName) { Get-NetAdapter -Name $NicName -ErrorAction SilentlyContinue } else { $null }
+    if ($nic -and (Test-IsTetherOrUsbAdapter -Adapter $nic)) { $nic = $null; $NicName = '' }
+    if (-not $nic) { $nic = Get-AnyPhysicalEthernetAdapter }
+    if ($nic -and (Test-IsTetherOrUsbAdapter -Adapter $nic)) { $nic = $null }
+    if ($nic) { $NicName = [string]$nic.Name } else { $NicName = '' }
     $guid = if ($nic) { [string]$nic.InterfaceGuid } else { $null }
     $pnpId = if ($nic) { [string]$nic.PnPDeviceID } else { $null }
     $nicRegPath = Get-NicClassRegPath -InterfaceGuid $guid
@@ -389,8 +671,47 @@ function Save-BaselineOnce([string]$NicName) {
     $pacingMatch = [regex]::Match($tcpGl, 'Pacing Profile\s*:\s*(\S+)')
     $rssMatch    = [regex]::Match($tcpGl, 'Receive-Side Scaling State\s*:\s*(\S+)')
     $rscMatch    = [regex]::Match($tcpGl, 'Receive Segment Coalescing State\s*:\s*(\S+)')
+    $tsMatch     = [regex]::Match($tcpGl, 'Timestamps\s*:\s*(\S+)')
+    $nsackMatch  = [regex]::Match($tcpGl, 'Non Sack Rtt Resiliency\s*:\s*(\S+)')
+    $irtoMatch   = [regex]::Match($tcpGl, 'Initial RTO\s*:\s*(\d+)')
+    $maxSynMatch = [regex]::Match($tcpGl, 'Max SYN Retransmissions\s*:\s*(\d+)')
     $uroMatch    = [regex]::Match($udpGl, 'Receive Offload State\s*:\s*(\S+)')
     $usoMatch    = [regex]::Match($udpGl, 'Send Offload State\s*:\s*(\S+)')
+
+    # Snapshot Ethernet RSS profile & processor bounds (if PCIe NIC exposes RSS)
+    $ethRssSnap = $null
+    if ($nic -and $pnpId -and ($pnpId -match '^PCI\\')) {
+        try {
+            $rObj = Get-NetAdapterRss -Name $NicName -ErrorAction SilentlyContinue
+            if ($rObj) {
+                $ethRssSnap = [ordered]@{
+                    Enabled             = [bool]$rObj.Enabled
+                    Profile             = [string]$rObj.Profile
+                    BaseProcessorNumber = if ($null -ne $rObj.BaseProcessorNumber) { [int]$rObj.BaseProcessorNumber } else { $null }
+                    MaxProcessors       = if ($null -ne $rObj.MaxProcessors)       { [int]$rObj.MaxProcessors } else { $null }
+                    MaxProcessorNumber  = if ($null -ne $rObj.MaxProcessorNumber)  { [int]$rObj.MaxProcessorNumber } else { $null }
+                }
+            }
+        } catch {}
+    }
+
+    # Snapshot active Wi-Fi adapter advanced properties (for safe Wi-Fi low-jitter driver tuning & revert)
+    $wifiNicSnap = Get-ActiveWifiAdapter
+    $wifiNicName = if ($wifiNicSnap) { [string]$wifiNicSnap.Name } else { $null }
+    $wifiAdvProps = @{}
+    if ($wifiNicName) {
+        Get-NetAdapterAdvancedProperty -Name $wifiNicName -ErrorAction SilentlyContinue | ForEach-Object {
+            if ($_.RegistryKeyword) { $wifiAdvProps[$_.RegistryKeyword] = ($_.RegistryValue -join ',') }
+        }
+    }
+
+    # Snapshot Tcpip\QoS "Do not use NLA" (for opt-in DSCP EF 46 CAKE/SQM revert)
+    $qosRegPath = 'HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\QoS'
+    $qosNlaVal  = $null
+    if (Test-Path $qosRegPath) {
+        $qp = Get-ItemProperty -Path $qosRegPath -Name 'Do not use NLA' -ErrorAction SilentlyContinue
+        if ($qp -and $null -ne $qp.'Do not use NLA') { $qosNlaVal = [string]$qp.'Do not use NLA' }
+    }
 
     $nicClassProps = if ($nicRegPath -and (Test-Path $nicRegPath)) { Get-ItemProperty $nicRegPath -ErrorAction SilentlyContinue } else { $null }
     $nicMsiProps   = if ($nicMsiPath -and (Test-Path $nicMsiPath)) { Get-ItemProperty $nicMsiPath -ErrorAction SilentlyContinue } else { $null }
@@ -437,6 +758,10 @@ function Save-BaselineOnce([string]$NicName) {
         PacingProfile            = if ($pacingMatch.Success) { $pacingMatch.Groups[1].Value } else { 'off' }
         TcpRss                   = if ($rssMatch.Success)    { $rssMatch.Groups[1].Value } else { 'enabled' }
         TcpRsc                   = if ($rscMatch.Success)    { $rscMatch.Groups[1].Value } else { 'enabled' }
+        TcpTimestamps            = if ($tsMatch.Success)     { $tsMatch.Groups[1].Value } else { 'allowed' }
+        TcpNonSackRtt            = if ($nsackMatch.Success)  { $nsackMatch.Groups[1].Value } else { 'disabled' }
+        TcpInitialRto            = if ($irtoMatch.Success)   { [int]$irtoMatch.Groups[1].Value } else { 3000 }
+        TcpMaxSynRetrans         = if ($maxSynMatch.Success) { [int]$maxSynMatch.Groups[1].Value } else { 4 }
         UdpUro                   = if ($uroMatch.Success)    { $uroMatch.Groups[1].Value } else { 'enabled' }
         UdpUso                   = if ($usoMatch.Success)    { $usoMatch.Groups[1].Value } else { 'enabled' }
         PacketCoalescingFilter   = if ($offGl) { [string]$offGl.PacketCoalescingFilter } else { 'Enabled' }
@@ -444,6 +769,10 @@ function Save-BaselineOnce([string]$NicName) {
         AfdFastCopy              = if ($afdProps   -and $null -ne $afdProps.FastCopyReceiveThreshold)  { $afdProps.FastCopyReceiveThreshold } else { $null }
         MmcssNetThrottle         = if ($mmcssProps -and $null -ne $mmcssProps.NetworkThrottlingIndex)  { $mmcssProps.NetworkThrottlingIndex } else { $null }
         DoDownloadMode           = if ($doProps    -and $null -ne $doProps.DODownloadMode)             { $doProps.DODownloadMode } else { $null }
+        EthernetRss              = $ethRssSnap
+        WifiNicName              = $wifiNicName
+        WifiAdvancedProperties   = $wifiAdvProps
+        TcpipQosDoNotUseNla      = $qosNlaVal
     }
     $backup | ConvertTo-Json -Depth 5 | Set-Content -Path $script:BackupPath -Encoding UTF8
     # Lock as Read-Only so repeated Optimize/Restore cycles can NEVER overwrite the user's true pre-tool defaults
@@ -480,11 +809,14 @@ function Get-DefaultNetworkOptions {
         UdpAfdMmcss    = $true
         CloudflareDns  = $true
         LockLink1Gbps  = $true
+        DscpQosCake    = $false
     }
 }
 
 function Get-NetworkAuditSnapshot {
-    $nic = Get-ActiveEthernetAdapter
+    $activeNic = Get-ActiveEthernetAdapter
+    $nic = if ($activeNic) { $activeNic } else { Get-AnyPhysicalEthernetAdapter }
+    $nicUnplugged = ($null -eq $activeNic -and $null -ne $nic)
     $osInfo = Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue
     $osBuild = if ($osInfo -and $osInfo.BuildNumber) { [int]$osInfo.BuildNumber } else { 22621 }
     $supportsBbr2Uro = ($osBuild -ge 22621)
@@ -493,10 +825,10 @@ function Get-NetworkAuditSnapshot {
     $txVal = $null; $rxVal = $null; $badOffloads = 0; $chkMissing = 0; $hasNic = ($null -ne $nic)
     $isPciNic = ($hasNic -and ($nic.PnPDeviceID -match '^PCI\\'))
     $nicRegOk = $false; $nicMsiOk = $true; $irqPriOk = (-not $isPciNic); $pacerOff = $true; $extraBindOff = $true
-    $noDelayOk = $false; $dnsCfOk = $false; $linkStr = 'No Active Wired NIC'
+    $noDelayOk = $false; $dnsCfOk = $false; $linkStr = 'No Physical Ethernet NIC'
 
     if ($nic) {
-        $linkStr = "$($nic.Name) ($($nic.LinkSpeed))"
+        $linkStr = if ($nicUnplugged) { "$($nic.Name) (Cable Unplugged - Tweaks Verified)" } else { "$($nic.Name) ($($nic.LinkSpeed))" }
         $props = @(Get-NetAdapterAdvancedProperty -Name $nic.Name -ErrorAction SilentlyContinue)
         $offloadKeys = @('*InterruptModeration','ITR','InterruptModerationRate','*FlowControl','*EEE','EEE','EEELinkAdvertisement','AdvancedEEE','EnableGreenEthernet','GreenEthernet','GigaLite','PowerSavingMode','SipsEnabled','*LsoV2IPv4','*LsoV2IPv6','*RscIPv4','*RscIPv6')
         $chkKeys = @('*IPChecksumOffloadIPv4','*TCPChecksumOffloadIPv4','*TCPChecksumOffloadIPv6','*UDPChecksumOffloadIPv4','*UDPChecksumOffloadIPv6')
@@ -538,9 +870,12 @@ function Get-NetworkAuditSnapshot {
         if ($guid) {
             $tcpIf = Get-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\$guid" -ErrorAction SilentlyContinue
             $noDelayOk = ($tcpIf -and $tcpIf.TcpAckFrequency -eq 1 -and $tcpIf.TCPNoDelay -eq 1)
+            if ($tcpIf -and $tcpIf.NameServer -and ($tcpIf.NameServer -match '(^|[,\s])1\.1\.1\.1($|[,\s])')) { $dnsCfOk = $true }
         }
-        $dnsList = @((Get-DnsClientServerAddress -InterfaceAlias $nic.Name -AddressFamily IPv4 -ErrorAction SilentlyContinue).ServerAddresses)
-        $dnsCfOk = ($dnsList -contains '1.1.1.1')
+        if (-not $dnsCfOk) {
+            $dnsList = @((Get-DnsClientServerAddress -InterfaceAlias $nic.Name -AddressFamily IPv4 -ErrorAction SilentlyContinue).ServerAddresses)
+            $dnsCfOk = ($dnsList -contains '1.1.1.1')
+        }
     }
 
     $inet = Get-NetTCPSetting -SettingName 'Internet' -ErrorAction SilentlyContinue
@@ -563,42 +898,57 @@ function Get-NetworkAuditSnapshot {
         try { $v64 = [int64]$mmcssReg.NetworkThrottlingIndex; $ntiOff = ($v64 -eq -1 -or $v64 -eq 4294967295) } catch {}
     }
 
+    $dscpActive = [bool](Get-NetQosPolicy -Name 'WinJitterLab_CS2_EF46' -ErrorAction SilentlyContinue)
+    $pacerCheckOk = if ($dscpActive) { (-not $pacerOff) } else { $pacerOff }
+    $noNicMsg = 'No physical Ethernet NIC found on this PC (connect wired Ethernet to audit/tune)'
     $bufOk    = ($hasNic -and ($txVal -eq '512' -or $null -eq $txVal) -and ($rxVal -eq '512' -or $null -eq $rxVal))
     $offOk    = ($hasNic -and $badOffloads -eq 0 -and $chkMissing -eq 0)
     $pwrIrqOk = ($hasNic -and $nicRegOk -and $nicMsiOk -and $irqPriOk)
-    $ndisOk   = ($hasNic -and $pacerOff -and $extraBindOff)
+    $ndisOk   = ($hasNic -and $pacerCheckOk -and $extraBindOff)
     $bbrOk    = if ($supportsBbr2Uro) { ($cong -eq 'BBR2' -and $pacingAlways -and $lbSafe) } else { $pacingAlways }
     $udpOk    = ($uroOff -and $usoOff -and $rscOff)
     $dnsTcpOk = ($hasNic -and $noDelayOk -and $dnsCfOk)
     $netRegOk = ($afdReg.FastSendDatagramThreshold -eq 1500 -and $ntiOff -and ($doReg.DODownloadMode -eq 0))
     $hasBak   = (Test-Path $script:BackupPath -ErrorAction SilentlyContinue)
+    $bakTimeStr = ''
+    if ($hasBak) {
+        try {
+            $bMeta = Get-Content -Path $script:BackupPath -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json
+            if ($bMeta -and $bMeta.SavedAt) { $bakTimeStr = " (locked $([DateTime]::Parse($bMeta.SavedAt).ToString('yyyy-MM-dd HH:mm')))" }
+        } catch {}
+    }
+    $optStateFile = Join-Path $script:DataDir 'optimized_state.json'
+    $isOptApplied = (Test-Path $optStateFile -ErrorAction SilentlyContinue)
+    $unplugNote   = if ($nicUnplugged) { " | [$($nic.Name) unplugged - verified]" } else { '' }
     $bbrDetail = if ($supportsBbr2Uro) { "TCP:$cong | Pacing=always:$pacingAlways | LoopbackMTU Safe:$lbSafe" } else { "TCP:$cong (Win10 native CUBIC; BBRv2 requires Win11 22H2+) | Pacing=always:$pacingAlways" }
     $udpDetail = if ($supportsBbr2Uro) { "UDP URO Off:$uroOff | USO Off:$usoOff | TCP RSC Off:$rscOff" } else { "UDP URO:N/A(Win10) | USO Off:$usoOff | TCP RSC Off:$rscOff" }
 
     $checklist = @(
-        [PSCustomObject]@{ Category = 'NIC TX & RX Ring Buffers';       Ok = $bufOk;    Detail = "TX=$(if($txVal){$txVal}else{'N/A'}) | RX=$(if($rxVal){$rxVal}else{'N/A'}) (Target: 512 / 512)" },
-        [PSCustomObject]@{ Category = 'NIC Offloads, EEE & IntMod Off'; Ok = $offOk;    Detail = "Coalescing/EEE props active: $badOffloads | Missing HW Checksums: $chkMissing" },
-        [PSCustomObject]@{ Category = 'NIC Power, MSI & High IRQ';      Ok = $pwrIrqOk; Detail = "PnPCapabilities=24:$nicRegOk | MSI:$nicMsiOk | DevicePriority=High:$irqPriOk$(if (-not $isPciNic -and $hasNic) { ' [USB Ethernet]' } else { '' })" },
-        [PSCustomObject]@{ Category = 'NDIS Filters (ms_pacer Off)';    Ok = $ndisOk;   Detail = "ms_pacer Off:$pacerOff | LLDP/LLTD/Rspndr Off:$extraBindOff" },
-        [PSCustomObject]@{ Category = 'Safe Win11 BBRv2 (Bg TCP)';      Ok = $bbrOk;    Detail = $bbrDetail },
-        [PSCustomObject]@{ Category = 'UDP URO/USO & TCP RSC Off';      Ok = $udpOk;    Detail = $udpDetail },
-        [PSCustomObject]@{ Category = 'TCP NoDelay & Fast DNS (Opt.)';  Ok = $dnsTcpOk; Detail = "TcpAckFreq/NoDelay=1:$noDelayOk (TCP-only, minimal) | Cloudflare 1.1.1.1:$dnsCfOk" },
-        [PSCustomObject]@{ Category = 'Network Throttling, P2P & AFD';  Ok = $netRegOk; Detail = "UpdateP2P Off:$($doReg.DODownloadMode -eq 0) | NetThrottleOff:$ntiOff | AFD=1500:$($afdReg.FastSendDatagramThreshold -eq 1500)" },
-        [PSCustomObject]@{ Category = 'Pre-Change Defaults Snapshot';   Ok = $hasBak;   Detail = $(if ($hasBak) { "Saved at original_machine_defaults.json (1-Click Restore ready)" } else { "Will auto-scan & save before first change" }) }
+        [PSCustomObject]@{ Category = 'NIC TX & RX Ring Buffers';       Ok = $bufOk;    Severity = $(if ($bufOk) { 'OK' } else { 'TODO' }); Detail = $(if ($hasNic) { "TX=$(if($txVal){$txVal}else{'N/A'}) | RX=$(if($rxVal){$rxVal}else{'N/A'}) (Target: 512 / 512)$unplugNote" } else { $noNicMsg }) },
+        [PSCustomObject]@{ Category = 'NIC Offloads, EEE & IntMod Off'; Ok = $offOk;    Severity = $(if ($offOk) { 'OK' } else { 'TODO' }); Detail = $(if ($hasNic) { "Coalescing/EEE props active: $badOffloads | Missing HW Checksums: $chkMissing" } else { $noNicMsg }) },
+        [PSCustomObject]@{ Category = 'NIC Power, MSI & High IRQ';      Ok = $pwrIrqOk; Severity = $(if ($pwrIrqOk) { 'OK' } else { 'TODO' }); Detail = $(if ($hasNic) { "PnPCapabilities=24:$nicRegOk | MSI:$nicMsiOk | DevicePriority=High:$irqPriOk$(if (-not $isPciNic) { ' [USB Ethernet]' } else { '' })" } else { $noNicMsg }) },
+        [PSCustomObject]@{ Category = 'NDIS Filters (ms_pacer Off)';    Ok = $ndisOk;   Severity = $(if ($ndisOk) { 'OK' } else { 'TODO' }); Detail = $(if ($hasNic) { if ($dscpActive) { "DSCP EF 46 QoS Active (ms_pacer ON:$pacerCheckOk) | LLDP/LLTD/Rspndr Off:$extraBindOff" } else { "ms_pacer Off:$pacerOff | LLDP/LLTD/Rspndr Off:$extraBindOff" } } else { $noNicMsg }) },
+        [PSCustomObject]@{ Category = 'Safe Win11 BBRv2 (Bg TCP)';      Ok = $bbrOk;    Severity = $(if ($bbrOk) { 'OK' } else { 'TODO' }); Detail = $bbrDetail },
+        [PSCustomObject]@{ Category = 'UDP URO/USO & TCP RSC Off';      Ok = $udpOk;    Severity = $(if ($udpOk) { 'OK' } else { 'TODO' }); Detail = $udpDetail },
+        [PSCustomObject]@{ Category = 'TCP NoDelay & Fast DNS (Opt.)';  Ok = $dnsTcpOk; Severity = $(if ($dnsTcpOk) { 'OK' } else { 'TODO' }); Detail = $(if ($hasNic) { "TcpAckFreq/NoDelay=1:$noDelayOk (TCP-only, minimal) | Cloudflare 1.1.1.1:$dnsCfOk" } else { $noNicMsg }) },
+        [PSCustomObject]@{ Category = 'Network Throttling, P2P & AFD';  Ok = $netRegOk; Severity = $(if ($netRegOk) { 'OK' } else { 'TODO' }); Detail = "UpdateP2P Off:$($doReg.DODownloadMode -eq 0) | NetThrottleOff:$ntiOff | AFD=1500:$($afdReg.FastSendDatagramThreshold -eq 1500)" },
+        [PSCustomObject]@{ Category = 'Pre-Change Defaults Snapshot';   Ok = $hasBak;   Severity = $(if ($hasBak) { 'OK' } else { 'TODO' }); Detail = $(if ($hasBak) { "Locked original_machine_defaults.json$bakTimeStr (never overwritten)" } else { "Will auto-scan & lock before first change" }) }
     )
     $passed = @($checklist | Where-Object { $_.Ok }).Count
     $score  = [int][Math]::Round(($passed / $checklist.Count) * 100.0, 0)
 
     return [PSCustomObject]@{
-        NicName      = if ($nic) { $nic.Name } else { 'None' }
-        LinkText     = $linkStr
-        Congestion   = $cong
-        LoopbackSafe = $lbSafe
-        HasBackup    = $hasBak
-        Passed       = $passed
-        Total        = $checklist.Count
-        Score        = $score
-        Checklist    = $checklist
+        NicName            = if ($nic) { $nic.Name } else { 'None' }
+        NicUnplugged       = $nicUnplugged
+        LinkText           = $linkStr
+        Congestion         = $cong
+        LoopbackSafe       = $lbSafe
+        HasBackup          = $hasBak
+        IsOptimizedApplied = $isOptApplied
+        Passed             = $passed
+        Total              = $checklist.Count
+        Score              = $score
+        Checklist          = $checklist
     }
 }
 
@@ -608,12 +958,20 @@ function Invoke-OneClickOptimizeAction(
     [object]$LogQueue = $null
 ) {
     if (-not (Test-IsAdmin)) { return "[ADMIN REQUIRED] Reopen PowerShell as Administrator to run 1-Click Optimize." }
-    $nic = Get-ActiveEthernetAdapter
-    if (-not $nic) { return "[ERROR] No active Ethernet adapter detected." }
+    $activeNic = Get-ActiveEthernetAdapter
+    $nic = if ($activeNic) { $activeNic } else { Get-AnyPhysicalEthernetAdapter }
+    $nicUnplugged = ($null -eq $activeNic -and $null -ne $nic)
+    $wifiNic = Get-ActiveWifiAdapter
+    if (-not $nic -and -not $wifiNic) { return "[ERROR] No physical Ethernet or Wi-Fi adapter detected." }
+    if (-not $nic) {
+        Write-AppLog "[INFO] No wired Ethernet adapter found (phone tethering and cellular adapters are skipped); network adapter tuning skipped." $LogQueue
+    }
     $opt = if ($Options) { $Options } else { Get-DefaultNetworkOptions }
+    $wantDscp = [bool]($opt.Contains('DscpQosCake') -and $opt['DscpQosCake'])
+    $isLaptop = Test-IsLaptopDevice
 
     Write-AppLog "Scanning & preserving original machine defaults before changes..." $LogQueue
-    $bakMsg = Save-BaselineOnce -NicName $nic.Name
+    $bakMsg = Save-BaselineOnce -NicName $(if ($nic) { $nic.Name } else { '' })
     Write-AppLog $bakMsg $LogQueue
 
     $osInfo = Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue
@@ -632,16 +990,16 @@ function Invoke-OneClickOptimizeAction(
     $disableNameRegex = 'Interrupt Moderation|Flow Control|Energy.?Efficient|Advanced EEE|Green Ethernet|Gigabit Lite|Power Saving|Ultra Low Power|System Idle Power Saver|Modern Standby|Selective Suspend|Recv Segment Coalescing|Wake Up Mode|Reduce Speed On Power|DMA Coalescing|Adaptive Inter-Frame|Connected Power Gating|Dynamic Power Gating|Auto Disable Gigabit|Large Send Offload|Segment Coalescing|ARP Offload|NS Offload|Wake on Magic|Wake on Pattern|Shutdown Wake|Wake on Link'
     $checksumKeywords = @('*IPChecksumOffloadIPv4','*TCPChecksumOffloadIPv4','*TCPChecksumOffloadIPv6','*UDPChecksumOffloadIPv4','*UDPChecksumOffloadIPv6')
 
-    $existing = Get-NetAdapterAdvancedProperty -Name $nic.Name -ErrorAction SilentlyContinue
+    $existing = if ($nic) { Get-NetAdapterAdvancedProperty -Name $nic.Name -ErrorAction SilentlyContinue } else { @() }
     $changedCount = 0
     $vlanProp = $existing | Where-Object { $_.RegistryKeyword -match '^\*?VlanID$' -or $_.DisplayName -match '^VLAN ID$' } | Select-Object -First 1
-    $hasVlan  = (($null -ne $nic.VlanID -and [int]$nic.VlanID -gt 0) -or ($vlanProp -and (($vlanProp.DisplayValue -match '^[1-9]\d*$') -or (($vlanProp.RegistryValue -join ',') -match '^[1-9]\d*$'))))
+    $hasVlan  = ($nic -and (($null -ne $nic.VlanID -and [int]$nic.VlanID -gt 0) -or ($vlanProp -and (($vlanProp.DisplayValue -match '^[1-9]\d*$') -or (($vlanProp.RegistryValue -join ',') -match '^[1-9]\d*$')))))
     $disEnumRx = '^(Disabled|Off|Deshabilitado|Desactivado|Deaktiviert|D.sactiv.|Disabilitato|Uitgeschakeld)$'
 
-    $nicSpeedBps = if ($null -ne $nic.Speed) { [int64]$nic.Speed } else { 0 }
-    $isAbove1G   = ($nicSpeedBps -gt 1000000000) -or ($nic.LinkSpeed -match '(2[.,]5|5|10|25|40|100)\s*Gbps')
+    $nicSpeedBps = if ($nic -and $null -ne $nic.Speed) { [int64]$nic.Speed } else { 0 }
+    $isAbove1G   = ($nic -and (($nicSpeedBps -gt 1000000000) -or ($nic.LinkSpeed -match '(2[.,]5|5|10|25|40|100)\s*Gbps')))
     $want1G      = ($isAbove1G -and ($DetectedOverProvisioned1GBng -or $opt.LockLink1Gbps))
-    if ($opt.NicBuffers -or $opt.NicOffloads -or $want1G) {
+    if ($nic -and ($opt.NicBuffers -or $opt.NicOffloads -or $want1G)) {
         Write-AppLog "Tuning Ethernet adapter '$($nic.Name)' ($($nic.InterfaceDescription))..." $LogQueue
         foreach ($prop in $existing) {
             $kw = [string]$prop.RegistryKeyword; $dn = [string]$prop.DisplayName; $curReg = ($prop.RegistryValue -join ',')
@@ -654,6 +1012,12 @@ function Invoke-OneClickOptimizeAction(
                     $snapped = $minV + ([int][Math]::Round(($clamped - $minV) / $stepV) * $stepV)
                     $snapped = [Math]::Max($minV, [Math]::Min($maxV, $snapped))
                     if ($curReg -ne [string]$snapped) { Set-NetAdapterAdvancedProperty -Name $nic.Name -RegistryKeyword $kw -RegistryValue $snapped -NoRestart -ErrorAction SilentlyContinue; $changedCount++ }
+                }
+                continue
+            }
+            if ($opt.NicBuffers -and ($kw -eq '*NumRssQueues' -or $dn -match 'Maximum\s+Number\s+of\s+RSS\s+Queues')) {
+                if ($curReg -eq '1' -and $prop.ValidRegistryValues -and ($prop.ValidRegistryValues -contains '2')) {
+                    Set-NetAdapterAdvancedProperty -Name $nic.Name -RegistryKeyword $kw -RegistryValue '2' -NoRestart -ErrorAction SilentlyContinue; $changedCount++
                 }
                 continue
             }
@@ -684,8 +1048,8 @@ function Invoke-OneClickOptimizeAction(
         }
     }
 
-    $guid = [string]$nic.InterfaceGuid
-    if ($opt.NicPowerIrq) {
+    $guid = if ($nic) { [string]$nic.InterfaceGuid } else { $null }
+    if ($nic -and $opt.NicPowerIrq) {
         Write-AppLog "Disabling NIC power management, verifying PCI MSI Mode & setting High Interrupt Priority..." $LogQueue
         Disable-NetAdapterPowerManagement -Name $nic.Name -NoRestart -ErrorAction SilentlyContinue
         $nicRegPath = Get-NicClassRegPath -InterfaceGuid $guid
@@ -705,13 +1069,103 @@ function Invoke-OneClickOptimizeAction(
         }
     }
 
-    if ($opt.NdisBindings) {
-        Write-AppLog "Disabling ms_pacer, LLDP, LLTD & Responder NDIS filter bindings..." $LogQueue
-        foreach ($cid in @('ms_pacer','ms_lldp','ms_lltdio','ms_rspndr')) {
-            $b = Get-NetAdapterBinding -Name $nic.Name -ComponentID $cid -ErrorAction SilentlyContinue
-            if ($b -and $b.Enabled) { Disable-NetAdapterBinding -Name $nic.Name -ComponentID $cid -ErrorAction SilentlyContinue | Out-Null; $changedCount++ }
+    # Topology-Aware PCIe Ethernet RSS Tuning (avoids Core 0 & caps cache bouncing on 8C/16T+ / 8P+ CPUs)
+    if ($nic -and ($opt.NicBuffers -or $opt.NicPowerIrq) -and $nic.PnPDeviceID -and ($nic.PnPDeviceID -match '^PCI\\')) {
+        $rssElig = Get-CpuRssEligibility
+        if ($rssElig.Eligible) {
+            try {
+                $curRss = Get-NetAdapterRss -Name $nic.Name -ErrorAction SilentlyContinue
+                if ($curRss -and $curRss.Enabled) {
+                    $maxRssProcs = if ($nicSpeedBps -ge 5000000000) { 4 } else { 2 }
+                    Set-NetAdapterRss -Name $nic.Name -Profile ClosestStatic -BaseProcessorNumber $rssElig.BaseCpu -MaxProcessors $maxRssProcs -ErrorAction Stop
+                    Write-AppLog "[OK] Tuned PCIe Ethernet RSS: Profile=ClosestStatic, BaseCPU=$($rssElig.BaseCpu) (avoids Core 0), MaxProcessors=$maxRssProcs." $LogQueue
+                }
+            } catch {
+                Write-AppLog "[INFO] Ethernet driver exposes RSS read-only - skipped Set-NetAdapterRss cleanly." $LogQueue
+            }
+        }
+    }
+
+    # Safe Wi-Fi Low-Jitter Driver Tuning (reduces 50-150ms roaming/power-save spikes without ever touching WlanSvc!)
+    if ($wifiNic -and ($opt.NicOffloads -or $opt.NicPowerIrq)) {
+        $wifiProps = @(Get-NetAdapterAdvancedProperty -Name $wifiNic.Name -ErrorAction SilentlyContinue)
+        $wifiChanged = 0
+        foreach ($wp in $wifiProps) {
+            $wkw = [string]$wp.RegistryKeyword; $wdn = [string]$wp.DisplayName; $wCur = ($wp.RegistryValue -join ',')
+            if ($wkw -in 'RoamAggressiveness','RoamingSensitivityLevel' -or $wdn -match 'Roaming\s+Aggressiveness') {
+                $want = Resolve-NicEnumValue -Prop $wp -DisplayPattern '^(1\.?\s*)?(Lowest|Disabled|M.nimo|Niedrigste|Faible|Laagste)' -FallbackRegVal '1'
+                if ($want -and $wCur -ne $want) { Set-NetAdapterAdvancedProperty -Name $wifiNic.Name -RegistryKeyword $wkw -RegistryValue $want -NoRestart -ErrorAction SilentlyContinue; $wifiChanged++ }
+                continue
+            }
+            if ($wkw -eq 'MIMOPowerSaveMode' -or $wdn -match 'MIMO\s+Power\s+Save') {
+                $want = Resolve-NicEnumValue -Prop $wp -DisplayPattern 'No\s*SMPS|Disabled|Off|Deshabilitado' -FallbackRegVal '3'
+                if ($want -and $wCur -ne $want) { Set-NetAdapterAdvancedProperty -Name $wifiNic.Name -RegistryKeyword $wkw -RegistryValue $want -NoRestart -ErrorAction SilentlyContinue; $wifiChanged++ }
+                continue
+            }
+            if ($wkw -in 'uAPSDSupport','UAPSD' -or $wdn -match 'U-APSD|WMM\s+Power\s+Save') {
+                $want = Resolve-NicEnumValue -Prop $wp -DisplayPattern $disEnumRx -FallbackRegVal '0'
+                if ($want -and $wCur -ne $want) { Set-NetAdapterAdvancedProperty -Name $wifiNic.Name -RegistryKeyword $wkw -RegistryValue $want -NoRestart -ErrorAction SilentlyContinue; $wifiChanged++ }
+                continue
+            }
+            if ($wkw -in '*PacketCoalescing','PacketCoalescing' -or $wdn -match 'Packet\s+Coalescing') {
+                $want = Resolve-NicEnumValue -Prop $wp -DisplayPattern $disEnumRx -FallbackRegVal '0'
+                if ($want -and $wCur -ne $want) { Set-NetAdapterAdvancedProperty -Name $wifiNic.Name -RegistryKeyword $wkw -RegistryValue $want -NoRestart -ErrorAction SilentlyContinue; $wifiChanged++ }
+                continue
+            }
+            if (-not $isLaptop -and ($wkw -in '*InterruptModeration','ITR' -or $wdn -match 'Interrupt\s+Moderation')) {
+                $want = Resolve-NicEnumValue -Prop $wp -DisplayPattern $disEnumRx -FallbackRegVal '0'
+                if ($want -and $wCur -ne $want) { Set-NetAdapterAdvancedProperty -Name $wifiNic.Name -RegistryKeyword $wkw -RegistryValue $want -NoRestart -ErrorAction SilentlyContinue; $wifiChanged++ }
+            }
+        }
+        if ($wifiChanged -gt 0) {
+            Write-AppLog "[OK] Tuned Wi-Fi low-jitter driver properties ($wifiChanged updated on '$($wifiNic.Name)'; WlanSvc strictly protected)..." $LogQueue
+            Restart-NetAdapter -Name $wifiNic.Name -ErrorAction SilentlyContinue
+            $null = Wait-NicUp -NicName $wifiNic.Name
+        }
+    }
+
+    if ($nic -and $opt.NdisBindings) {
+        if ($wantDscp) {
+            Write-AppLog "Keeping ms_pacer ENABLED (required for DSCP EF 46 QoS) and disabling LLDP, LLTD & Responder NDIS bindings..." $LogQueue
+            $pb = Get-NetAdapterBinding -Name $nic.Name -ComponentID 'ms_pacer' -ErrorAction SilentlyContinue
+            if ($pb -and -not $pb.Enabled) { Enable-NetAdapterBinding -Name $nic.Name -ComponentID 'ms_pacer' -ErrorAction SilentlyContinue | Out-Null; $changedCount++ }
+            foreach ($cid in @('ms_lldp','ms_lltdio','ms_rspndr')) {
+                $b = Get-NetAdapterBinding -Name $nic.Name -ComponentID $cid -ErrorAction SilentlyContinue
+                if ($b -and $b.Enabled) { Disable-NetAdapterBinding -Name $nic.Name -ComponentID $cid -ErrorAction SilentlyContinue | Out-Null; $changedCount++ }
+            }
+        } else {
+            Write-AppLog "Disabling ms_pacer, LLDP, LLTD & Responder NDIS filter bindings..." $LogQueue
+            foreach ($cid in @('ms_pacer','ms_lldp','ms_lltdio','ms_rspndr')) {
+                $b = Get-NetAdapterBinding -Name $nic.Name -ComponentID $cid -ErrorAction SilentlyContinue
+                if ($b -and $b.Enabled) { Disable-NetAdapterBinding -Name $nic.Name -ComponentID $cid -ErrorAction SilentlyContinue | Out-Null; $changedCount++ }
+            }
         }
         Get-NetQosPolicy -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'Upload-Bufferbloat-Cap' } | ForEach-Object {
+            Remove-NetQosPolicy -Name $_.Name -Confirm:$false -ErrorAction SilentlyContinue
+        }
+    }
+
+    # Opt-In DSCP EF 46 QoS for CS2 & Valorant (CAKE/SQM Routers Only - requires ms_pacer ON + REG_SZ "Do not use NLA"="1")
+    if ($wantDscp) {
+        if ($nic) {
+            $pb = Get-NetAdapterBinding -Name $nic.Name -ComponentID 'ms_pacer' -ErrorAction SilentlyContinue
+            if ($pb -and -not $pb.Enabled) { Enable-NetAdapterBinding -Name $nic.Name -ComponentID 'ms_pacer' -ErrorAction SilentlyContinue | Out-Null; $changedCount++ }
+        }
+        if ($wifiNic) {
+            $wpb = Get-NetAdapterBinding -Name $wifiNic.Name -ComponentID 'ms_pacer' -ErrorAction SilentlyContinue
+            if ($wpb -and -not $wpb.Enabled) { Enable-NetAdapterBinding -Name $wifiNic.Name -ComponentID 'ms_pacer' -ErrorAction SilentlyContinue | Out-Null }
+        }
+        $qosPath = 'HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\QoS'
+        if (-not (Test-Path $qosPath)) { New-Item -Path $qosPath -Force -ErrorAction SilentlyContinue | Out-Null }
+        Set-ItemProperty -Path $qosPath -Name 'Do not use NLA' -Value '1' -Type String -Force -ErrorAction SilentlyContinue
+        Get-NetQosPolicy -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'WinJitterLab_*_EF46' } | ForEach-Object {
+            Remove-NetQosPolicy -Name $_.Name -Confirm:$false -ErrorAction SilentlyContinue
+        }
+        New-NetQosPolicy -Name 'WinJitterLab_CS2_EF46'      -AppPathNameMatchCondition 'cs2.exe'                     -IPProtocolMatchCondition UDP -DSCPAction 46 -NetworkProfile All -ErrorAction SilentlyContinue | Out-Null
+        New-NetQosPolicy -Name 'WinJitterLab_Valorant_EF46' -AppPathNameMatchCondition 'VALORANT-Win64-Shipping.exe' -IPProtocolMatchCondition UDP -DSCPAction 46 -NetworkProfile All -ErrorAction SilentlyContinue | Out-Null
+        Write-AppLog "[OK] Applied DSCP EF 46 QoS policies for CS2 & Valorant (ms_pacer ON + Do not use NLA='1' for CAKE/SQM routers)." $LogQueue
+    } else {
+        Get-NetQosPolicy -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'WinJitterLab_*_EF46' } | ForEach-Object {
             Remove-NetQosPolicy -Name $_.Name -Confirm:$false -ErrorAction SilentlyContinue
         }
     }
@@ -757,15 +1211,17 @@ function Invoke-OneClickOptimizeAction(
         Set-ItemProperty -Path $doPath -Name 'DODownloadMode' -Value 0 -Type DWord -ErrorAction SilentlyContinue
     }
 
-    if ($opt.CloudflareDns) {
+    if ($nic -and $opt.CloudflareDns) {
         Write-AppLog "Setting Cloudflare IPv4/IPv6 DNS (1.1.1.1 / 1.0.0.1) on '$($nic.Name)'..." $LogQueue
         Set-DnsClientServerAddress -InterfaceAlias $nic.Name -ServerAddresses ('1.1.1.1','1.0.0.1','2606:4700:4700::1111','2606:4700:4700::1001') -ErrorAction SilentlyContinue
     }
 
-    if ($changedCount -gt 0) {
+    if ($nic -and $changedCount -gt 0 -and -not $nicUnplugged) {
         Write-AppLog "Restarting Ethernet adapter '$($nic.Name)' ($changedCount NIC properties updated)..." $LogQueue
         Restart-NetAdapter -Name $nic.Name -ErrorAction SilentlyContinue
         $null = Wait-NicUp -NicName $nic.Name
+    } elseif ($nic -and $changedCount -gt 0 -and $nicUnplugged) {
+        Write-AppLog "Applied $changedCount Ethernet properties to '$($nic.Name)' (cable unplugged - active automatically on plug-in)." $LogQueue
     }
 
     $bbrNote = 'TCP unchanged'
@@ -773,6 +1229,11 @@ function Invoke-OneClickOptimizeAction(
         netsh int tcp set global autotuninglevel=normal 2>$null | Out-Null
         netsh int tcp set global ecncapability=disabled 2>$null | Out-Null
         netsh int tcp set global pacingprofile=always 2>$null | Out-Null
+        # Subtle TCP control-plane hygiene (gameplay packets are UDP; speeds up Steam/Riot/web TCP handshakes & trims header overhead)
+        netsh int tcp set global timestamps=disabled 2>$null | Out-Null
+        netsh int tcp set global nonsackrttresiliency=disabled 2>$null | Out-Null
+        netsh int tcp set global initialrto=2000 2>$null | Out-Null
+        netsh int tcp set global maxsynretransmissions=2 2>$null | Out-Null
         if ($supportsBbr2Uro) {
             Write-AppLog "Applying Safe Win11 BBRv2 + Kernel Pacing (always) + loopbacklargemtu=disable..." $LogQueue
             netsh int ipv4 set global loopbacklargemtu=disable 2>$null | Out-Null
@@ -808,8 +1269,14 @@ function Invoke-OneClickOptimizeAction(
             $bbrNote = 'Win10 native CUBIC + Pacing=always'
         }
     }
+    $targetNicLabel = if ($nic) { $nic.Name } elseif ($wifiNic) { $wifiNic.Name } else { 'Network' }
+    # Persist applied-state marker so 1-Click Net Optimize stays marked green across restarts
+    try {
+        $optMarker = Join-Path $script:DataDir 'optimized_state.json'
+        ([ordered]@{ AppliedAt = (Get-Date).ToString('o'); Version = $script:Version; NicName = $targetNicLabel } | ConvertTo-Json -Compress) | Set-Content -Path $optMarker -Encoding UTF8 -Force -ErrorAction SilentlyContinue
+    } catch {}
     $bngNote = if ($DetectedOverProvisioned1GBng) { ' + 1.0G ISP-BNG bypass' } else { '' }
-    $summary = "[1-CLICK OPTIMIZED] CS2 network stack applied on '$($nic.Name)' ($bbrNote$bngNote). Original defaults saved for Restore."
+    $summary = "[1-CLICK OPTIMIZED] CS2/Valorant network stack applied on '$targetNicLabel' ($bbrNote$bngNote). Original defaults locked for Restore."
     Write-AppLog $summary $LogQueue
     return $summary
 }
@@ -838,6 +1305,14 @@ function Invoke-RestoreSavedDefaultsAction([object]$LogQueue = $null) {
     netsh int tcp set global pacingprofile=$pp | Out-Null
     netsh int tcp set global rss=$rss | Out-Null
     netsh int tcp set global rsc=$rsc | Out-Null
+    $tsOrig    = if ($bak.PSObject.Properties.Name -contains 'TcpTimestamps'    -and $bak.TcpTimestamps)    { $bak.TcpTimestamps.ToLower() }    else { 'allowed' }
+    $nsackOrig = if ($bak.PSObject.Properties.Name -contains 'TcpNonSackRtt'    -and $bak.TcpNonSackRtt)    { $bak.TcpNonSackRtt.ToLower() }    else { 'disabled' }
+    $irtoOrig  = if ($bak.PSObject.Properties.Name -contains 'TcpInitialRto'    -and $bak.TcpInitialRto)    { [int]$bak.TcpInitialRto }           else { 3000 }
+    $msynOrig  = if ($bak.PSObject.Properties.Name -contains 'TcpMaxSynRetrans' -and $bak.TcpMaxSynRetrans) { [int]$bak.TcpMaxSynRetrans }        else { 4 }
+    netsh int tcp set global timestamps=$tsOrig 2>$null | Out-Null
+    netsh int tcp set global nonsackrttresiliency=$nsackOrig 2>$null | Out-Null
+    netsh int tcp set global initialrto=$irtoOrig 2>$null | Out-Null
+    netsh int tcp set global maxsynretransmissions=$msynOrig 2>$null | Out-Null
     netsh int ipv4 set global loopbacklargemtu=enable | Out-Null
     netsh int ipv6 set global loopbacklargemtu=enable | Out-Null
     netsh int udp set global uro=$uro | Out-Null
@@ -849,13 +1324,22 @@ function Invoke-RestoreSavedDefaultsAction([object]$LogQueue = $null) {
     Set-NetOffloadGlobalSetting -PacketCoalescingFilter $pcf -ErrorAction SilentlyContinue
 
     $guid = if ($bak.InterfaceGuid) { [string]$bak.InterfaceGuid } else { $null }
+    $skipTetherNic = $false
+    if ($nicName -or $guid) {
+        $skipTetherNic = Test-SavedAdapterIsTetherOrUsb -InterfaceGuid ([string]$guid) -Name ([string]$nicName) -PnPDeviceID ([string]$bak.PnPDeviceID)
+    }
+    if ($skipTetherNic) {
+        Write-AppLog "[SKIP] Saved network adapter '$nicName' is a phone-tethering or cellular adapter; it was not modified or restarted." $LogQueue
+        $nicName = $null
+        $guid = $null
+    }
     $nicRegPath = Get-NicClassRegPath -InterfaceGuid $guid
     if ($nicRegPath -and (Test-Path $nicRegPath)) {
         if ($null -eq $bak.PnPCapabilities) { Remove-ItemProperty -Path $nicRegPath -Name 'PnPCapabilities' -ErrorAction SilentlyContinue }
         else { Set-ItemProperty -Path $nicRegPath -Name 'PnPCapabilities' -Value ([int]$bak.PnPCapabilities) -Type DWord -ErrorAction SilentlyContinue }
         if ($null -ne $bak.PowerDownPll) { Set-ItemProperty -Path $nicRegPath -Name 'PowerDownPll' -Value ([string]$bak.PowerDownPll) -ErrorAction SilentlyContinue }
     }
-    if ($bak.PnPDeviceID) {
+    if (-not $skipTetherNic -and $bak.PnPDeviceID) {
         $nicMsiPath = "HKLM:\SYSTEM\CurrentControlSet\Enum\$($bak.PnPDeviceID)\Device Parameters\Interrupt Management\MessageSignaledInterruptProperties"
         if ((Test-Path $nicMsiPath) -and ($bak.PSObject.Properties.Name -contains 'NicMsiSupported')) {
             if ($null -eq $bak.NicMsiSupported) { Remove-ItemProperty -Path $nicMsiPath -Name 'MSISupported' -ErrorAction SilentlyContinue }
@@ -885,8 +1369,10 @@ function Invoke-RestoreSavedDefaultsAction([object]$LogQueue = $null) {
     $origDns = @()
     if ($bak.DnsStaticV4) { $origDns += @($bak.DnsStaticV4) }
     if ($bak.DnsStaticV6) { $origDns += @($bak.DnsStaticV6) }
-    if ($origDns.Count -gt 0) { Set-DnsClientServerAddress -InterfaceAlias $nicName -ServerAddresses $origDns -ErrorAction SilentlyContinue }
-    else { Set-DnsClientServerAddress -InterfaceAlias $nicName -ResetServerAddresses -ErrorAction SilentlyContinue }
+    if (-not $skipTetherNic -and $nicName) {
+        if ($origDns.Count -gt 0) { Set-DnsClientServerAddress -InterfaceAlias $nicName -ServerAddresses $origDns -ErrorAction SilentlyContinue }
+        else { Set-DnsClientServerAddress -InterfaceAlias $nicName -ResetServerAddresses -ErrorAction SilentlyContinue }
+    }
 
     $afdPath = 'HKLM:\SYSTEM\CurrentControlSet\Services\AFD\Parameters'
     if ($null -eq $bak.AfdFastSend) { Remove-ItemProperty -Path $afdPath -Name 'FastSendDatagramThreshold' -ErrorAction SilentlyContinue }
@@ -904,7 +1390,48 @@ function Invoke-RestoreSavedDefaultsAction([object]$LogQueue = $null) {
     if ($null -eq $bak.DoDownloadMode) { Remove-ItemProperty -Path $doPath -Name 'DODownloadMode' -ErrorAction SilentlyContinue }
     else { Set-ItemProperty -Path $doPath -Name 'DODownloadMode' -Value ([int]$bak.DoDownloadMode) -Type DWord -ErrorAction SilentlyContinue }
 
-    if ($bak.Bindings) {
+    # Remove opt-in DSCP EF 46 QoS policies and restore Tcpip\QoS "Do not use NLA"
+    Get-NetQosPolicy -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'WinJitterLab_*_EF46' } | ForEach-Object {
+        Remove-NetQosPolicy -Name $_.Name -Confirm:$false -ErrorAction SilentlyContinue
+    }
+    $qosPathR = 'HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\QoS'
+    if (Test-Path $qosPathR) {
+        if (($bak.PSObject.Properties.Name -contains 'TcpipQosDoNotUseNla') -and $null -ne $bak.TcpipQosDoNotUseNla) {
+            Set-ItemProperty -Path $qosPathR -Name 'Do not use NLA' -Value ([string]$bak.TcpipQosDoNotUseNla) -Type String -Force -ErrorAction SilentlyContinue
+        } else {
+            Remove-ItemProperty -Path $qosPathR -Name 'Do not use NLA' -ErrorAction SilentlyContinue
+        }
+    }
+
+    if ($nicName -and ($bak.PSObject.Properties.Name -contains 'EthernetRss') -and $bak.EthernetRss) {
+        try {
+            $er = $bak.EthernetRss
+            $rssParams = @{ Name = $nicName; ErrorAction = 'Stop' }
+            if ($er.Profile) { $rssParams['Profile'] = [string]$er.Profile }
+            if ($null -ne $er.BaseProcessorNumber) { $rssParams['BaseProcessorNumber'] = [int]$er.BaseProcessorNumber }
+            if ($null -ne $er.MaxProcessors)       { $rssParams['MaxProcessors']       = [int]$er.MaxProcessors }
+            if ($null -ne $er.MaxProcessorNumber)  { $rssParams['MaxProcessorNumber']  = [int]$er.MaxProcessorNumber }
+            Set-NetAdapterRss @rssParams
+        } catch {
+            try { Disable-NetAdapterRss -Name $nicName -ErrorAction SilentlyContinue; Enable-NetAdapterRss -Name $nicName -ErrorAction SilentlyContinue } catch {}
+        }
+    }
+
+    if (($bak.PSObject.Properties.Name -contains 'WifiNicName') -and $bak.WifiNicName -and $bak.WifiAdvancedProperties) {
+        $wRestored = 0
+        foreach ($wp in $bak.WifiAdvancedProperties.PSObject.Properties) {
+            if ($null -ne $wp.Value -and $wp.Value -ne '') {
+                Set-NetAdapterAdvancedProperty -Name $bak.WifiNicName -RegistryKeyword $wp.Name -RegistryValue $wp.Value -NoRestart -ErrorAction SilentlyContinue
+                $wRestored++
+            }
+        }
+        if ($wRestored -gt 0) {
+            Restart-NetAdapter -Name $bak.WifiNicName -ErrorAction SilentlyContinue
+            $null = Wait-NicUp -NicName $bak.WifiNicName
+        }
+    }
+
+    if ($nicName -and $bak.Bindings) {
         foreach ($bp in $bak.Bindings.PSObject.Properties) {
             $b = Get-NetAdapterBinding -Name $nicName -ComponentID $bp.Name -ErrorAction SilentlyContinue
             if ($b) {
@@ -913,8 +1440,8 @@ function Invoke-RestoreSavedDefaultsAction([object]$LogQueue = $null) {
             }
         }
     }
-    Enable-NetAdapterPowerManagement -Name $nicName -NoRestart -ErrorAction SilentlyContinue
-    if ($bak.AdvancedProperties) {
+    if ($nicName) { Enable-NetAdapterPowerManagement -Name $nicName -NoRestart -ErrorAction SilentlyContinue }
+    if ($nicName -and $bak.AdvancedProperties) {
         foreach ($prop in $bak.AdvancedProperties.PSObject.Properties) {
             if ($null -ne $prop.Value -and $prop.Value -ne '') {
                 Set-NetAdapterAdvancedProperty -Name $nicName -RegistryKeyword $prop.Name -RegistryValue $prop.Value -NoRestart -ErrorAction SilentlyContinue
@@ -923,6 +1450,9 @@ function Invoke-RestoreSavedDefaultsAction([object]$LogQueue = $null) {
         Restart-NetAdapter -Name $nicName -ErrorAction SilentlyContinue
         $null = Wait-NicUp -NicName $nicName
     }
+    # Clear applied-state marker (while keeping original_machine_defaults.json permanently locked ReadOnly!)
+    $optMarker = Join-Path $script:DataDir 'optimized_state.json'
+    if (Test-Path $optMarker) { Remove-Item -LiteralPath $optMarker -Force -ErrorAction SilentlyContinue }
     $doneMsg = "[RESTORED] Every original machine setting saved on $($bak.SavedAt) has been restored cleanly."
     Write-AppLog $doneMsg $LogQueue
     return $doneMsg
@@ -935,7 +1465,7 @@ function Invoke-RestoreSavedDefaultsAction([object]$LogQueue = $null) {
 $script:WpfXaml = @"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="WinJitterLab v4.3 - CS2 &amp; FACEIT Bufferbloat Telemetry, Regional Map &amp; Network-Only Optimizer"
+        Title="WinJitterLab v4.7 - Network-Only Tweaks &amp; One-Way UDP Jitter Lab"
         Width="1220" Height="800" MinWidth="1020" MinHeight="680"
         WindowStartupLocation="CenterScreen"
         Background="#09090B" Foreground="#F4F4F5" FontFamily="Segoe UI">
@@ -1003,101 +1533,134 @@ $script:WpfXaml = @"
         </Style>
     </Window.Resources>
 
-    <Grid Margin="16">
+    <Grid Margin="14">
         <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <!-- ROW 0: Clean Obsidian Header + Quality Pills + Net Audit Score + Bloat Grade -->
-        <Border Grid.Row="0" Style="{StaticResource Card}" Margin="0,0,0,11" Padding="16,12">
+        <!-- ROW 0: WindowsHero-Style Minimalist Top Header (Brand Left | Circular Audit Ring Gauge Right) -->
+        <Border Grid.Row="0" Background="Transparent" Padding="2,0,2,6" Margin="0,0,0,4">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
 
-                <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <TextBlock Text="WinJitterLab" FontSize="21" FontWeight="Bold" Foreground="#F4F4F5"/>
-                        <TextBlock Text=" v4.3" FontSize="12" Foreground="#818CF8" FontWeight="SemiBold" VerticalAlignment="Bottom" Margin="5,0,10,3"/>
-                        <Border x:Name="AdminBadge" Background="#18181B" BorderBrush="#27272A" BorderThickness="1" CornerRadius="6" Padding="8,2" Margin="0,0,6,0" VerticalAlignment="Center">
-                            <TextBlock x:Name="AdminBadgeText" Text="CHECKING..." FontSize="10.5" FontWeight="Bold" Foreground="#A1A1AA"/>
+                        <Border Width="32" Height="32" CornerRadius="8" Margin="0,0,10,0" VerticalAlignment="Center">
+                            <Border.Background>
+                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                    <GradientStop Color="#38BDF8" Offset="0"/>
+                                    <GradientStop Color="#6366F1" Offset="1"/>
+                                </LinearGradientBrush>
+                            </Border.Background>
+                            <TextBlock Text="WJ" FontFamily="Consolas" FontSize="12" FontWeight="ExtraBold" Foreground="#09090B" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         </Border>
-                        <Border Background="#18181B" BorderBrush="#27272A" BorderThickness="1" CornerRadius="6" Padding="8,2" Margin="0,0,6,0" VerticalAlignment="Center">
-                            <TextBlock x:Name="LblSafeBadge" Text="FACEIT | VAC | VANGUARD SAFE" FontSize="10" FontWeight="SemiBold" Foreground="#A1A1AA"/>
+                        <TextBlock Text="WinJitterLab" FontSize="21" FontWeight="Bold" Foreground="#F4F4F5" VerticalAlignment="Center"/>
+                        <Border Background="#1E1B4B" BorderBrush="#6366F1" BorderThickness="1" CornerRadius="9" Padding="7,1.5" Margin="8,0,6,0" VerticalAlignment="Center">
+                            <TextBlock Text="v4.7" FontFamily="Consolas" FontSize="10.2" FontWeight="Bold" Foreground="#C7D2FE"/>
                         </Border>
-                        <Border Background="#0A0A0D" BorderBrush="#27272A" BorderThickness="1" CornerRadius="6" Padding="2" Margin="0,0,6,0" VerticalAlignment="Center">
+                        <Border Background="#0C1914" BorderBrush="#10B981" BorderThickness="1" CornerRadius="6" Padding="7,1.5" Margin="0,0,6,0" VerticalAlignment="Center">
+                            <TextBlock Text="NETWORK-ONLY" FontSize="9.2" FontWeight="Bold" Foreground="#34D399"/>
+                        </Border>
+                        <Border x:Name="AdminBadge" Background="#18181B" BorderBrush="#27272A" BorderThickness="1" CornerRadius="6" Padding="7,1.5" Margin="0,0,6,0" VerticalAlignment="Center">
+                            <TextBlock x:Name="AdminBadgeText" Text="CHECKING..." FontSize="9.5" FontWeight="Bold" Foreground="#A1A1AA"/>
+                        </Border>
+                        <Border Background="#18181B" BorderBrush="#27272A" BorderThickness="1" CornerRadius="6" Padding="7,1.5" Margin="0,0,6,0" VerticalAlignment="Center">
+                            <TextBlock x:Name="LblSafeBadge" Text="FACEIT | VAC | VANGUARD" FontSize="9.2" FontWeight="SemiBold" Foreground="#A1A1AA"/>
+                        </Border>
+                        <Border Background="#0A0A0D" BorderBrush="#27272A" BorderThickness="1" CornerRadius="6" Padding="2" VerticalAlignment="Center">
                             <StackPanel Orientation="Horizontal">
-                                <Button x:Name="BtnLangEn" Content="EN" Style="{StaticResource ActionBtn}" Padding="6,1" FontSize="9.5" BorderThickness="0"/>
-                                <Button x:Name="BtnLangEs" Content="ES" Style="{StaticResource ActionBtn}" Padding="6,1" FontSize="9.5" BorderThickness="0"/>
+                                <Button x:Name="BtnLangEn" Content="EN" Style="{StaticResource ActionBtn}" Padding="6,1" FontSize="9.2" BorderThickness="0"/>
+                                <Button x:Name="BtnLangEs" Content="ES" Style="{StaticResource ActionBtn}" Padding="6,1" FontSize="9.2" BorderThickness="0"/>
                             </StackPanel>
                         </Border>
-                        <Button x:Name="BtnOpenCs2Lab" Content="WinCS2Lab (PC &amp; FPS)" Style="{StaticResource ActionBtn}" Background="#1E1B4B" BorderBrush="#6366F1" Foreground="#C7D2FE" Padding="8,2" FontSize="9.5" VerticalAlignment="Center"
-                                ToolTip="Open companion tool WinCS2Lab for full Windows 11 optimization, Penalty Software audit &amp; Smart NVIDIA Auto-OC"/>
                     </StackPanel>
-                    <WrapPanel Margin="0,6,0,0">
-                        <TextBlock Text="IP: " Foreground="#71717A" FontSize="11.5"/>
-                        <TextBlock x:Name="TxtPublicIp" Text="Detecting..." Foreground="#F4F4F5" FontWeight="SemiBold" FontSize="11.5" Margin="0,0,14,0"/>
-                        <TextBlock Text="ISP: " Foreground="#71717A" FontSize="11.5"/>
-                        <TextBlock x:Name="TxtIsp" Text="Detecting..." Foreground="#D4D4D8" FontSize="11.5" Margin="0,0,14,0"/>
-                        <TextBlock Text="Edge: " Foreground="#71717A" FontSize="11.5"/>
-                        <TextBlock x:Name="TxtEdge" Text="Detecting..." Foreground="#38BDF8" FontWeight="SemiBold" FontSize="11.5" Margin="0,0,14,0"/>
-                        <TextBlock Text="NIC: " Foreground="#71717A" FontSize="11.5"/>
-                        <TextBlock x:Name="TxtNic" Text="Detecting..." Foreground="#818CF8" FontWeight="SemiBold" FontSize="11.5"/>
+                    <WrapPanel Margin="42,3,0,0">
+                        <TextBlock Text="IP: " Foreground="#71717A" FontSize="11"/>
+                        <TextBlock x:Name="TxtPublicIp" Text="Detecting..." Foreground="#F4F4F5" FontWeight="SemiBold" FontSize="11" Margin="0,0,12,0"/>
+                        <TextBlock Text="ISP: " Foreground="#71717A" FontSize="11"/>
+                        <TextBlock x:Name="TxtIsp" Text="Detecting..." Foreground="#D4D4D8" FontSize="11" Margin="0,0,12,0"/>
+                        <TextBlock Text="Edge: " Foreground="#71717A" FontSize="11"/>
+                        <TextBlock x:Name="TxtEdge" Text="Detecting..." Foreground="#38BDF8" FontWeight="SemiBold" FontSize="11" Margin="0,0,12,0"/>
+                        <TextBlock Text="NIC: " Foreground="#71717A" FontSize="11"/>
+                        <TextBlock x:Name="TxtNic" Text="Detecting..." Foreground="#818CF8" FontWeight="SemiBold" FontSize="11"/>
                     </WrapPanel>
                 </StackPanel>
 
-                <!-- Quality Pills -->
-                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,8,0">
-                    <Border x:Name="AimGameBox" Background="#0A0A0D" BorderBrush="#27272A" BorderThickness="1" CornerRadius="8" Padding="9,4" Margin="0,0,5,0">
-                        <StackPanel HorizontalAlignment="Center">
-                            <TextBlock x:Name="LblAimGame" Text="CS2 GAMING" FontSize="8" FontWeight="Bold" Foreground="#71717A" HorizontalAlignment="Center"/>
-                            <TextBlock x:Name="TxtAimGame" Text="--" FontSize="12" FontWeight="Bold" Foreground="#71717A" HorizontalAlignment="Center"/>
-                        </StackPanel>
-                    </Border>
-                    <Border x:Name="AimStreamBox" Background="#0A0A0D" BorderBrush="#27272A" BorderThickness="1" CornerRadius="8" Padding="9,4" Margin="0,0,5,0">
-                        <StackPanel HorizontalAlignment="Center">
-                            <TextBlock x:Name="LblAimStream" Text="STREAMING" FontSize="8" FontWeight="Bold" Foreground="#71717A" HorizontalAlignment="Center"/>
-                            <TextBlock x:Name="TxtAimStream" Text="--" FontSize="12" FontWeight="Bold" Foreground="#71717A" HorizontalAlignment="Center"/>
-                        </StackPanel>
-                    </Border>
-                    <Border x:Name="AimRtcBox" Background="#0A0A0D" BorderBrush="#27272A" BorderThickness="1" CornerRadius="8" Padding="9,4">
-                        <StackPanel HorizontalAlignment="Center">
-                            <TextBlock x:Name="LblAimRtc" Text="VOICE / RTC" FontSize="8" FontWeight="Bold" Foreground="#71717A" HorizontalAlignment="Center"/>
-                            <TextBlock x:Name="TxtAimRtc" Text="--" FontSize="12" FontWeight="Bold" Foreground="#71717A" HorizontalAlignment="Center"/>
-                        </StackPanel>
-                    </Border>
-                </StackPanel>
-
-                <!-- Clickable Live Network Audit Score Badge (WinCS2Lab Style) -->
-                <Border Grid.Column="2" x:Name="AuditBox" Background="#0A0A0D" BorderBrush="#27272A" BorderThickness="1.5"
-                        CornerRadius="10" Padding="12,4" MinWidth="92" Margin="0,0,7,0" VerticalAlignment="Center" Cursor="Hand"
-                        ToolTip="Click to view Live 9-Point Network Audit">
-                    <StackPanel HorizontalAlignment="Center">
-                        <TextBlock x:Name="LblAuditBadge" Text="NET AUDIT" FontSize="8.5" FontWeight="Bold" Foreground="#71717A" HorizontalAlignment="Center"/>
-                        <TextBlock x:Name="TxtAuditScore" Text="--%" FontSize="22" FontWeight="ExtraBold" Foreground="#818CF8" HorizontalAlignment="Center" Margin="0,-2,0,-2"/>
+                <!-- Right: Sleek 68x68 Circular Audit Ring Gauge (Matching WindowsHero; Clickable for Live Audit) -->
+                <Grid x:Name="AuditBox" Grid.Column="1" Width="68" Height="68" VerticalAlignment="Center" Cursor="Hand"
+                      ToolTip="Click to view Live 9-Point Network Audit">
+                    <Ellipse Width="68" Height="68" Stroke="#1F1F28" StrokeThickness="6"/>
+                    <Path x:Name="AuditArcPath" Width="68" Height="68" Stroke="#6366F1" StrokeThickness="6"
+                          StrokeStartLineCap="Round" StrokeEndLineCap="Round">
+                        <Path.Data>
+                            <PathGeometry>
+                                <PathFigure StartPoint="34,3">
+                                    <ArcSegment x:Name="AuditArcSeg" Size="31,31" SweepDirection="Clockwise" IsLargeArc="False" Point="34,3"/>
+                                </PathFigure>
+                            </PathGeometry>
+                        </Path.Data>
+                    </Path>
+                    <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+                        <TextBlock x:Name="TxtAuditScore" Text="--%" FontSize="16" FontWeight="ExtraBold" Foreground="#818CF8" HorizontalAlignment="Center"/>
+                        <TextBlock x:Name="LblAuditBadge" Text="AUDIT" FontSize="7.6" FontWeight="Bold" Foreground="#71717A" HorizontalAlignment="Center" Margin="0,-2,0,0"/>
                     </StackPanel>
-                </Border>
-
-                <!-- Bufferbloat Grade Badge -->
-                <Border Grid.Column="3" x:Name="GradeBox" Background="#0A0A0D" BorderBrush="#27272A" BorderThickness="1.5"
-                        CornerRadius="10" Padding="12,4" MinWidth="88" VerticalAlignment="Center">
-                    <StackPanel HorizontalAlignment="Center">
-                        <TextBlock x:Name="LblGradeBadge" Text="BLOAT GRADE" FontSize="8.5" FontWeight="Bold" Foreground="#71717A" HorizontalAlignment="Center"/>
-                        <TextBlock x:Name="TxtGrade" Text="--" FontSize="22" FontWeight="ExtraBold" Foreground="#71717A" HorizontalAlignment="Center" Margin="0,-2,0,-2"/>
-                    </StackPanel>
-                </Border>
+                </Grid>
             </Grid>
         </Border>
 
-        <!-- ROW 1: 4 Hero Live Metric Cards (Ping & Jitter LEFT | Download & Upload RIGHT) -->
-        <Grid Grid.Row="1" Margin="0,0,0,11">
+        <!-- ROW 1: WindowsHero-Style Unified Segmented Navigation + Action Strip -->
+        <DockPanel Grid.Row="1" Margin="0,0,0,9">
+            <Border DockPanel.Dock="Left" Background="#111114" BorderBrush="#27272A" BorderThickness="1" CornerRadius="10" Padding="3">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="BtnTabTelemetry" Content="One-Way UDP Telemetry" Style="{StaticResource ActionBtn}" Padding="11,5" FontSize="11" Margin="0,0,4,0" Background="#1E1B4B" BorderBrush="#6366F1"/>
+                    <Button x:Name="BtnTabAudit" Content="Network Audit (--%)" Style="{StaticResource ActionBtn}" Padding="11,5" FontSize="11" Margin="0,0,4,0"/>
+                    <Button x:Name="BtnRescanAudit" Content="Rescan" Style="{StaticResource ActionBtn}" Padding="9,5" FontSize="10.5" Visibility="Collapsed"/>
+                </StackPanel>
+            </Border>
+
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                <Button x:Name="BtnFullTest" Content="Start UDP Test" Style="{StaticResource PrimaryBtn}" Height="32" Padding="12,0" FontSize="11.2" Margin="0,0,5,0"/>
+                <Button x:Name="BtnLiveMon" Content="Live 60Hz" Style="{StaticResource ActionBtn}" Height="32" Padding="10,0" FontSize="11" Margin="0,0,6,0"/>
+                <CheckBox x:Name="ChkLoopTest" Content="Loop" Foreground="#A1A1AA" FontSize="10.8" VerticalAlignment="Center" Margin="0,0,8,0" ToolTip="Continuously repeat 1. Unloaded -> 2. Download -> 3. Upload until stopped"/>
+                <Button x:Name="BtnOneClick" Content="1-Click Net Optimize" Style="{StaticResource OptimizeBtn}" Height="32" Padding="11,0" FontSize="11" Margin="0,0,5,0" ToolTip="Auto-saves your exact machine defaults first, then applies all checked network-only low-jitter modules"/>
+                <Button x:Name="BtnCustomize" Content="Customize (8/9)" Style="{StaticResource ActionBtn}" Height="32" Padding="9,0" FontSize="10.8" Margin="0,0,5,0" ToolTip="8 proven network-only modules are checked by default; DSCP EF 46 QoS is opt-in for CAKE/SQM routers."/>
+                <Button x:Name="BtnRevert" Content="Restore All" Style="{StaticResource ActionBtn}" Height="32" Padding="9,0" FontSize="10.8" Foreground="#FBBF24" BorderBrush="#52401E" Margin="0,0,7,0" ToolTip="Restores every original pre-tool network setting captured before your first change"/>
+                <Border x:Name="GradeBox" Background="#0A0A0D" BorderBrush="#27272A" BorderThickness="1.5" CornerRadius="7" Padding="8,2" MinWidth="54" Margin="0,0,5,0">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center">
+                        <TextBlock x:Name="LblGradeBadge" Text="BLOAT " FontSize="8.5" FontWeight="Bold" Foreground="#71717A" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="TxtGrade" Text="--" FontSize="11.5" FontWeight="ExtraBold" Foreground="#71717A" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Border>
+                <Border x:Name="AimGameBox" Background="#0A0A0D" BorderBrush="#27272A" BorderThickness="1" CornerRadius="7" Padding="6,2" Margin="0,0,4,0">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock x:Name="LblAimGame" Text="CS2 " FontSize="8.2" FontWeight="Bold" Foreground="#71717A" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="TxtAimGame" Text="--" FontSize="10" FontWeight="Bold" Foreground="#71717A" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Border>
+                <Border x:Name="AimStreamBox" Background="#0A0A0D" BorderBrush="#27272A" BorderThickness="1" CornerRadius="7" Padding="6,2" Margin="0,0,4,0">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock x:Name="LblAimStream" Text="STRM " FontSize="8.2" FontWeight="Bold" Foreground="#71717A" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="TxtAimStream" Text="--" FontSize="10" FontWeight="Bold" Foreground="#71717A" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Border>
+                <Border x:Name="AimRtcBox" Background="#0A0A0D" BorderBrush="#27272A" BorderThickness="1" CornerRadius="7" Padding="6,2">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock x:Name="LblAimRtc" Text="RTC " FontSize="8.2" FontWeight="Bold" Foreground="#71717A" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="TxtAimRtc" Text="--" FontSize="10" FontWeight="Bold" Foreground="#71717A" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </DockPanel>
+
+        <!-- ROW 2: 4 Slim Hero Live Metric Cards (Ping & One-Way UDP Jitter | Packet Loss | Download | Upload) -->
+        <Grid Grid.Row="2" Margin="0,0,0,9">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="10"/>
@@ -1110,13 +1673,13 @@ $script:WpfXaml = @"
 
             <Border Grid.Column="0" Style="{StaticResource Card}" Padding="12">
                 <StackPanel>
-                    <TextBlock x:Name="LblCardPing" Text="LIVE PING &amp; JITTER" FontSize="9.5" FontWeight="Bold" Foreground="#71717A"/>
+                    <TextBlock x:Name="LblCardPing" Text="LIVE UDP PING &amp; ONE-WAY JITTER" FontSize="9.5" FontWeight="Bold" Foreground="#71717A"/>
                     <StackPanel Orientation="Horizontal" Margin="0,3,0,1">
                         <TextBlock x:Name="TxtLivePing" Text="--" FontSize="26" FontWeight="Bold" Foreground="#34D399" FontFamily="Consolas"/>
                         <TextBlock Text=" ms" FontSize="11.5" Foreground="#71717A" VerticalAlignment="Bottom" Margin="2,0,0,5"/>
                     </StackPanel>
-                    <TextBlock x:Name="TxtLiveJitter" Text="Jitter: -- ms  |  RFC: -- ms" FontSize="11" Foreground="#FB923C" FontWeight="SemiBold"/>
-                    <TextBlock x:Name="TxtPingRange" Text="Unloaded Min/Med/P95: --" FontSize="10.5" Foreground="#A1A1AA" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock x:Name="TxtLiveJitter" Text="&#x2191; UL: -- ms  |  &#x2193; DL: -- ms" FontSize="11" Foreground="#FB923C" FontWeight="SemiBold"/>
+                    <TextBlock x:Name="TxtPingRange" Text="Unloaded UDP Min/Med/P95: --" FontSize="10.5" Foreground="#A1A1AA" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
                 </StackPanel>
             </Border>
 
@@ -1157,33 +1720,19 @@ $script:WpfXaml = @"
             </Border>
         </Grid>
 
-        <!-- ROW 2: Main 2-Column Command Center (Left: Telemetry / Live Auditor Tabs | Right: Regional Map + FACEIT/Valve Servers) -->
-        <Grid Grid.Row="2" Margin="0,0,0,11">
+        <!-- ROW 3: Full-Height 2-Column Workspace (Left: Telemetry / Audit | Right: Regional Map + Servers) -->
+        <Grid Grid.Row="3" Margin="0,0,0,8">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="1.52*"/>
                 <ColumnDefinition Width="11"/>
                 <ColumnDefinition Width="1*"/>
             </Grid.ColumnDefinitions>
 
-            <!-- LEFT CARD: Clean 2-View Command Panel (Telemetry & Speedtest | Live Network Audit) -->
+            <!-- LEFT CARD: Clean 2-View Panel (Switched via Top Menu Bar - Zero Repetition) -->
             <Border Grid.Column="0" Style="{StaticResource Card}" Padding="13">
                 <Grid>
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="*"/>
-                    </Grid.RowDefinitions>
-
-                    <!-- Clean Tab Switcher Bar -->
-                    <DockPanel Grid.Row="0" Margin="0,0,0,9">
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <Button x:Name="BtnTabTelemetry" Content="Live Telemetry &amp; Speedtest" Style="{StaticResource ActionBtn}" Padding="11,5" FontSize="11" Margin="0,0,6,0" Background="#1E1B4B" BorderBrush="#6366F1"/>
-                            <Button x:Name="BtnTabAudit" Content="Live Network Audit (--%)" Style="{StaticResource ActionBtn}" Padding="11,5" FontSize="11"/>
-                        </StackPanel>
-                        <Button x:Name="BtnRescanAudit" Content="Rescan Audit" Style="{StaticResource ActionBtn}" Padding="9,4" FontSize="10.5" HorizontalAlignment="Right" Visibility="Collapsed"/>
-                    </DockPanel>
-
                     <!-- VIEW A: 60Hz Telemetry & 3-Phase Bufferbloat Test -->
-                    <Grid x:Name="PanelTelemetry" Grid.Row="1">
+                    <Grid x:Name="PanelTelemetry">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
@@ -1224,7 +1773,7 @@ $script:WpfXaml = @"
 
                         <!-- Graph Header -->
                         <DockPanel Grid.Row="1" Margin="0,0,0,5">
-                            <TextBlock x:Name="LblWaveHdr" Text="60Hz INTERPOLATED PING &amp; JITTER WAVEFORM (5Hz CLEAN ICMP)" FontSize="9.5" FontWeight="Bold" Foreground="#71717A" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="LblWaveHdr" Text="60Hz INTERPOLATED ONE-WAY UDP WAVEFORM (10Hz PURE UDP/123)" FontSize="9.5" FontWeight="Bold" Foreground="#71717A" VerticalAlignment="Center"/>
                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                                 <Rectangle Width="11" Height="2.5" Fill="#38BDF8" RadiusX="1" RadiusY="1" VerticalAlignment="Center" Margin="0,0,4,0"/>
                                 <TextBlock Text="Ping" FontSize="10.5" Foreground="#D4D4D8" Margin="0,0,10,0"/>
@@ -1290,26 +1839,39 @@ $script:WpfXaml = @"
                         </Border>
                     </Grid>
 
-                    <!-- VIEW B: WinCS2Lab-Style Live Network Audit Checklist + Live Execution Log -->
-                    <Grid x:Name="PanelAudit" Grid.Row="1" Visibility="Collapsed">
+                    <!-- VIEW B: WinCS2Lab/WindowsHero-Style Pill-Badge Live Network Audit + Live Execution Log -->
+                    <Grid x:Name="PanelAudit" Visibility="Collapsed">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto"/>
-                            <RowDefinition Height="1.3*"/>
+                            <RowDefinition Height="1.45*"/>
                             <RowDefinition Height="Auto"/>
-                            <RowDefinition Height="0.85*"/>
+                            <RowDefinition Height="0.75*"/>
                         </Grid.RowDefinitions>
 
-                        <TextBlock x:Name="LblAuditHdr" Grid.Row="0" Text="WINDOWS 11 CS2 NETWORK &amp; BUFFERBLOAT AUDIT (LIVE)" FontSize="10" FontWeight="Bold" Foreground="#71717A" Margin="0,0,0,7"/>
+                        <DockPanel Grid.Row="0" Margin="0,0,0,8">
+                            <StackPanel Orientation="Horizontal" DockPanel.Dock="Left" VerticalAlignment="Center">
+                                <Border Background="#1E1B4B" BorderBrush="#6366F1" BorderThickness="1" CornerRadius="7" Padding="10,4" Margin="0,0,8,0">
+                                    <TextBlock x:Name="LblAuditHdr" Text="Network Audit (9)" FontSize="11.5" FontWeight="SemiBold" Foreground="#C7D2FE"/>
+                                </Border>
+                                <Border x:Name="BadgeAuditSummary" Background="#451A03" BorderBrush="#B45309" BorderThickness="1" CornerRadius="7" Padding="9,4" VerticalAlignment="Center">
+                                    <TextBlock x:Name="TxtAuditSummary" Text="Scanning..." FontSize="10.2" FontWeight="Bold" Foreground="#FBBF24" FontFamily="Consolas"/>
+                                </Border>
+                            </StackPanel>
+                        </DockPanel>
 
-                        <ListBox x:Name="LstAudit" Grid.Row="1" Background="#0A0A0D" BorderBrush="#27272A" BorderThickness="1"
-                                 Foreground="#E4E4E7" FontFamily="Consolas" FontSize="11.3" Padding="6"
-                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"/>
+                        <Border Grid.Row="1" Background="#0A0A0D" BorderBrush="#27272A" BorderThickness="1" CornerRadius="10" Padding="6,4">
+                            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                <StackPanel x:Name="PnlAudit"/>
+                            </ScrollViewer>
+                        </Border>
 
-                        <TextBlock x:Name="LblLogHdr" Grid.Row="2" Text="LIVE OPTIMIZER &amp; RESTORE LOG" FontSize="10" FontWeight="Bold" Foreground="#71717A" Margin="0,9,0,6"/>
+                        <TextBlock x:Name="LblLogHdr" Grid.Row="2" Text="LIVE EXECUTION LOG" FontSize="10" FontWeight="Bold" Foreground="#71717A" Margin="0,9,0,5"/>
 
-                        <TextBox x:Name="TxtLog" Grid.Row="3" Background="#0A0A0D" BorderBrush="#27272A" BorderThickness="1"
-                                 Foreground="#A1A1AA" FontFamily="Consolas" FontSize="11" Padding="8"
-                                 IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" AcceptsReturn="True"/>
+                        <Border Grid.Row="3" Background="#0A0A0D" BorderBrush="#27272A" BorderThickness="1" CornerRadius="10" Padding="2">
+                            <TextBox x:Name="TxtLog" Background="Transparent" BorderThickness="0"
+                                     Foreground="#A1A1AA" FontFamily="Consolas" FontSize="11" Padding="8,6"
+                                     IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" AcceptsReturn="True"/>
+                        </Border>
                     </Grid>
                 </Grid>
             </Border>
@@ -1358,7 +1920,7 @@ $script:WpfXaml = @"
                                 <Style.Triggers>
                                     <Trigger Property="IsSelected" Value="True">
                                         <Setter Property="Background" Value="#1E1B4B"/>
-                                        <Setter Property="Foreground" Value="#FFFFFF"/>
+                                        <Setter Property="Foreground" Value="#F4F4F5"/>
                                     </Trigger>
                                 </Style.Triggers>
                             </Style>
@@ -1380,26 +1942,10 @@ $script:WpfXaml = @"
             </Border>
         </Grid>
 
-        <!-- ROW 3: Master Action Bar (Matching WinCS2Lab) -->
-        <Border Grid.Row="3" Style="{StaticResource Card}" Padding="13,9" Margin="0,0,0,8">
-            <DockPanel>
-                <StackPanel Orientation="Horizontal" DockPanel.Dock="Left" VerticalAlignment="Center">
-                    <Button x:Name="BtnFullTest" Content="Start Full Test" Style="{StaticResource PrimaryBtn}" Margin="0,0,9,0"/>
-                    <CheckBox x:Name="ChkLoopTest" Content="Continuous Loop" Foreground="#A1A1AA" FontSize="11.5" VerticalAlignment="Center" Margin="0,0,12,0" ToolTip="Continuously repeat 1. Unloaded -> 2. Download -> 3. Upload until stopped"/>
-                    <Button x:Name="BtnLiveMon" Content="Live 60Hz Monitor" Style="{StaticResource MonitorBtn}"/>
-                </StackPanel>
-                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                    <Button x:Name="BtnOneClick" Content="1-Click Optimize (CS2 Optimal)" Style="{StaticResource OptimizeBtn}" Margin="0,0,8,0" ToolTip="Auto-saves your exact machine defaults first, then applies all checked CS2 low-jitter modules"/>
-                    <Button x:Name="BtnCustomize" Content="Customize (8/8)" Style="{StaticResource ActionBtn}" Margin="0,0,8,0" ToolTip="All 8 proven CS2 network modules (including 1.0 Gbps Full Duplex low-jitter negotiation on 2.5GbE+ NICs) are checked by default."/>
-                    <Button x:Name="BtnRevert" Content="Restore" Style="{StaticResource ActionBtn}" Foreground="#FBBF24" BorderBrush="#52401E" ToolTip="Restores every original value scanned from your PC before optimization"/>
-                </StackPanel>
-            </DockPanel>
-        </Border>
-
-        <!-- ROW 4: Footer Status + Busy Bar (Matching WinCS2Lab) -->
+        <!-- ROW 4: Slim Status Footer + Busy Bar (All Actions Moved Cleanly to Top Command Bar) -->
         <DockPanel Grid.Row="4">
-            <TextBlock x:Name="TxtFooterLog" Text="Scanning hardware, network audit &amp; closest FACEIT/Valve CS2 relays..."
-                       FontSize="11.5" Foreground="#71717A" FontFamily="Consolas" TextTrimming="CharacterEllipsis"/>
+            <TextBlock x:Name="TxtFooterLog" Text="Scanning hardware, network audit &amp; One-Way UDP/123 endpoints..."
+                       FontSize="11" Foreground="#71717A" FontFamily="Consolas" TextTrimming="CharacterEllipsis"/>
             <ProgressBar x:Name="BarBusy" Width="150" Height="6" IsIndeterminate="True" Visibility="Collapsed" HorizontalAlignment="Right" Background="#18181B" Foreground="#6366F1" BorderThickness="0"/>
         </DockPanel>
     </Grid>
@@ -1410,7 +1956,7 @@ $script:CustomizeXaml = @"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Customize 1-Click Network Optimizations - WinJitterLab"
-        Width="620" Height="515" ResizeMode="NoResize"
+        Width="630" Height="565" ResizeMode="NoResize"
         WindowStartupLocation="CenterOwner"
         Background="#09090B" Foreground="#F4F4F5" FontFamily="Segoe UI">
     <Window.Resources>
@@ -1458,18 +2004,18 @@ $script:CustomizeXaml = @"
         </Grid.RowDefinitions>
 
         <StackPanel Grid.Row="0" Margin="0,0,0,12">
-            <TextBlock x:Name="ModTitle" Text="Customize 1-Click CS2 Network Modules" FontSize="17" FontWeight="Bold" Foreground="#F4F4F5"/>
-            <TextBlock x:Name="ModSub" Text="All 7 verified low-jitter improvements are enabled by default. Uncheck anything you prefer to skip." FontSize="12" Foreground="#A1A1AA" Margin="0,3,0,0"/>
+            <TextBlock x:Name="ModTitle" Text="Customize 1-Click CS2 &amp; Valorant Network Modules" FontSize="17" FontWeight="Bold" Foreground="#F4F4F5"/>
+            <TextBlock x:Name="ModSub" Text="8 verified low-jitter improvements are enabled by default; DSCP EF 46 QoS is opt-in for CAKE/SQM routers." FontSize="12" Foreground="#A1A1AA" Margin="0,3,0,0"/>
         </StackPanel>
 
         <Border Grid.Row="1" Background="#111114" BorderBrush="#27272A" BorderThickness="1" CornerRadius="10" Padding="14,12">
             <ScrollViewer VerticalScrollBarVisibility="Auto">
                 <StackPanel>
-                    <CheckBox x:Name="OptNicBuffers" Content="NIC TX &amp; RX Ring Buffers (512 / 512)" Style="{StaticResource OptChk}"/>
-                    <TextBlock Text="Empirically optimal Realtek/Intel buffer sweet spot (auto-snapped to your driver's valid range)." Style="{StaticResource OptSub}"/>
+                    <CheckBox x:Name="OptNicBuffers" Content="NIC TX &amp; RX Ring Buffers (512 / 512) + PCIe RSS Tuning" Style="{StaticResource OptChk}"/>
+                    <TextBlock Text="Empirically optimal Realtek/Intel buffer sweet spot plus topology-aware PCIe RSS (ClosestStatic, avoids Core 0 on 8C+/16T+ CPUs)." Style="{StaticResource OptSub}"/>
 
-                    <CheckBox x:Name="OptNicOffloads" Content="Disable NIC Offloads, EEE &amp; Interrupt Moderation (Keep HW Checksums)" Style="{StaticResource OptChk}"/>
-                    <TextBlock Text="Turns off Interrupt Moderation, Flow Control, EEE, Green Ethernet, GigaLite, LSOv2, RSC, ARP/NS &amp; WoL across all vendors." Style="{StaticResource OptSub}"/>
+                    <CheckBox x:Name="OptNicOffloads" Content="Disable NIC Offloads, EEE &amp; IntMod + Wi-Fi Low-Jitter Tuning (Checksums ON)" Style="{StaticResource OptChk}"/>
+                    <TextBlock Text="Turns off Ethernet Interrupt Moderation, Flow Control, EEE, Green Ethernet, GigaLite, LSOv2, RSC &amp; WoL; also tunes active Wi-Fi Roaming/MIMO/U-APSD/Coalescing without touching WlanSvc." Style="{StaticResource OptSub}"/>
 
                     <CheckBox x:Name="OptNicPowerIrq" Content="NIC Power Saving Off &amp; High Interrupt Priority (Keep MSI-X)" Style="{StaticResource OptChk}"/>
                     <TextBlock Text="Sets PnPCapabilities=24, PowerDownPll=0, DevicePriority=High without risky manual CPU core pinning." Style="{StaticResource OptSub}"/>
@@ -1477,8 +2023,8 @@ $script:CustomizeXaml = @"
                     <CheckBox x:Name="OptNdisBindings" Content="Disable Unnecessary NDIS Filter Bindings (ms_pacer / LLDP)" Style="{StaticResource OptChk}"/>
                     <TextBlock Text="Unbinds QoS Packet Scheduler (ms_pacer), LLDP, LLTD &amp; Responder from Ethernet to eliminate FIFO overhead." Style="{StaticResource OptSub}"/>
 
-                    <CheckBox x:Name="OptTcpBbr2Pacing" Content="Safe Windows 11 BBRv2 + Kernel Pacing (always) + Loopback Fix" Style="{StaticResource OptChk}"/>
-                    <TextBlock Text="Disables IPv4/IPv6 loopbacklargemtu first (protects Steam &amp; Discord), runs 6 live loopback tests &amp; auto-rolls back if any fail." Style="{StaticResource OptSub}"/>
+                    <CheckBox x:Name="OptTcpBbr2Pacing" Content="Safe Win11 BBRv2 + Kernel Pacing + TCP Hygiene + Loopback Fix" Style="{StaticResource OptChk}"/>
+                    <TextBlock Text="Disables IPv4/IPv6 loopbacklargemtu first (protects Steam &amp; Discord), applies TCP control-plane hygiene (timestamps/InitialRTO/MaxSyn), runs live loopback tests &amp; auto-rolls back if any fail." Style="{StaticResource OptSub}"/>
 
                     <CheckBox x:Name="OptUdpAfdMmcss" Content="UDP URO/USO Off, TCP RSC Off, Update P2P Off &amp; Network Stack Keys" Style="{StaticResource OptChk}"/>
                     <TextBlock Text="Network-only OS stack: UDP URO/USO off, TCP RSS on/RSC off, legacy tunnels/NetBIOS off, Windows Update P2P off, NetworkThrottlingIndex off, plus minimal/PC-dependent AFD &amp; TcpNoDelay keys." Style="{StaticResource OptSub}"/>
@@ -1487,40 +2033,101 @@ $script:CustomizeXaml = @"
                     <TextBlock Text="Fast low-latency DNS on Ethernet (uncheck if you use Pi-hole, NextDNS, or custom ISP DNS)." Style="{StaticResource OptSub}"/>
 
                     <CheckBox x:Name="OptLockLink1Gbps" Content="Negotiate 1.0 Gbps Full Duplex (Lower Jitter &amp; Bufferbloat on 2.5GbE+ NICs)" Style="{StaticResource OptChk}"/>
-                    <TextBlock Text="Checked by default. Caps 2.5GbE+ Ethernet ports to 1.0 Gbps Full Duplex to tame bursty router/ISP queuing and lower loaded jitter. Disable for &gt;1 Gbps internet speed - test your bufferbloat with this option ON vs OFF (recommended). Auto-skipped on &lt;=1G NICs; 100% restored on Restore." Style="{StaticResource OptSub}" Margin="22,0,0,2"/>
+                    <TextBlock Text="Checked by default. Caps 2.5GbE+ Ethernet ports to 1.0 Gbps Full Duplex to tame bursty router/ISP queuing and lower loaded jitter. Disable for &gt;1 Gbps internet speed - test your bufferbloat with this option ON vs OFF (recommended). Auto-skipped on &lt;=1G NICs; 100% restored on Restore." Style="{StaticResource OptSub}"/>
+
+                    <CheckBox x:Name="OptDscpQosCake" Content="DSCP EF 46 QoS for CS2 &amp; Valorant (CAKE/SQM Routers Only)" Style="{StaticResource OptChk}"/>
+                    <TextBlock x:Name="SubDscpQosCake" Text="Unchecked by default. Only enable if you run a local CAKE/SQM (diffserv4) router (OpenWrt, UniFi, pfSense, Asuswrt-Merlin). Keeps ms_pacer enabled, sets Tcpip\QoS Do not use NLA=&quot;1&quot;, and tags cs2.exe &amp; VALORANT UDP traffic EF 46." Style="{StaticResource OptSub}" Margin="22,0,0,2"/>
                 </StackPanel>
             </ScrollViewer>
         </Border>
 
-        <DockPanel Grid.Row="2" Margin="0,12,0,0">
-            <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
-                <Button x:Name="BtnSelectAll" Content="Select All" Style="{StaticResource ModalBtn}" Margin="0,0,8,0"/>
-                <Button x:Name="BtnKeepDns" Content="All Except DNS" Style="{StaticResource ModalBtn}"/>
-            </StackPanel>
-            <Button x:Name="BtnSaveCustomize" Content="Save &amp; Close" Style="{StaticResource ModalBtn}" Background="#6366F1" BorderBrush="#818CF8" HorizontalAlignment="Right" Padding="18,8"/>
-        </DockPanel>
+        <StackPanel Grid.Row="2" Margin="0,10,0,0">
+            <DockPanel>
+                <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
+                    <Button x:Name="BtnSelectAll" Content="Recommended (8/9)" Style="{StaticResource ModalBtn}" Margin="0,0,8,0"/>
+                    <Button x:Name="BtnKeepDns" Content="All Except DNS" Style="{StaticResource ModalBtn}"/>
+                </StackPanel>
+                <Button x:Name="BtnSaveCustomize" Content="Save &amp; Close" Style="{StaticResource ModalBtn}" Background="#6366F1" BorderBrush="#818CF8" HorizontalAlignment="Right" Padding="18,8"/>
+            </DockPanel>
+            <DockPanel Margin="0,8,0,0">
+                <TextBlock x:Name="LblDebloatCredit" Text="Deep Windows 11 OS debloat? Pair with recommended companion:" FontSize="10.5" Foreground="#71717A" VerticalAlignment="Center"/>
+                <Button x:Name="BtnOpenWin11Debloat" Content="Raphire/Win11Debloat -&gt;" Background="Transparent" BorderThickness="0" Foreground="#818CF8" FontSize="10.5" FontWeight="SemiBold" Cursor="Hand" Padding="6,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Center"/>
+            </DockPanel>
+        </StackPanel>
     </Grid>
 </Window>
 "@
 
+function Test-WjlLightTheme {
+    if ($LightTheme) { return $true }
+    if ($DarkTheme)  { return $false }
+    try {
+        $p = Get-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' -ErrorAction SilentlyContinue
+        if ($null -ne $p.AppsUseLightTheme)    { return ([int]$p.AppsUseLightTheme -eq 1) }
+        if ($null -ne $p.SystemUsesLightTheme) { return ([int]$p.SystemUsesLightTheme -eq 1) }
+    } catch {}
+    return $false
+}
+
+$script:WjlLightMap = @{
+    '#09090B'='#DDE1E7'; '#111114'='#F2F4F7'; '#0A0A0D'='#E8ECF1'; '#18181B'='#E4E8EE'; '#181820'='#D5DCE5'; '#1A1A22'='#CFD6E0'; '#1F1F28'='#CFD6E0'
+    '#27272A'='#BCC4D0'; '#3F3F46'='#98A3B3'; '#3F3F52'='#8E99AA'; '#111E38'='#CBD5E1'; '#52525B'='#5B6778'
+    '#F4F4F5'='#0F172A'; '#E4E4E7'='#334155'; '#D4D4D8'='#334155'; '#A1A1AA'='#475569'; '#71717A'='#5A6577'; '#64748B'='#5A6577'
+    '#1E1B4B'='#E0E7FF'; '#6366F1'='#4F46E5'; '#818CF8'='#4F46E5'; '#C7D2FE'='#3730A3'
+    '#064E3B'='#ECFDF5'; '#0C1914'='#ECFDF5'; '#065F46'='#059669'; '#059669'='#059669'; '#34D399'='#047857'; '#A7F3D0'='#065F46'; '#10B981'='#059669'
+    '#451A03'='#FFFBEB'; '#431407'='#FFF7ED'; '#52401E'='#D97706'; '#92400E'='#D97706'; '#B45309'='#D97706'; '#FBBF24'='#B45309'; '#FDE68A'='#92400E'; '#FB923C'='#EA580C'
+    '#4C0519'='#FFF1F2'; '#F43F5E'='#E11D48'; '#FDA4AF'='#B91C1C'; '#FECDD3'='#BE123C'
+    '#082F49'='#E0F2FE'; '#0C4A6E'='#E0F2FE'; '#38BDF8'='#0369A1'; '#7DD3FC'='#0369A1'
+}
+
+function ConvertTo-WjlThemeXaml([string]$Xaml, [bool]$IsLight) {
+    if (-not $IsLight) { return $Xaml }
+    return [regex]::Replace($Xaml, '#([0-9A-Fa-f]{8}|[0-9A-Fa-f]{6})\b', {
+        param($m) $u = $m.Value.ToUpperInvariant()
+        if ($script:WjlLightMap.ContainsKey($u)) { return $script:WjlLightMap[$u] }
+        return $m.Value
+    })
+}
+
+function New-WjlBrushConverter([bool]$IsLight) {
+    $raw = New-Object Windows.Media.BrushConverter
+    $o = New-Object PSObject
+    $o | Add-Member -MemberType NoteProperty -Name Raw -Value $raw
+    $o | Add-Member -MemberType NoteProperty -Name IsLight -Value $IsLight
+    $o | Add-Member -MemberType ScriptMethod -Name ConvertFrom -Value {
+        param([string]$Hex)
+        $h = if ($this.IsLight -and $Hex -and $script:WjlLightMap.ContainsKey($Hex.ToUpperInvariant())) { $script:WjlLightMap[$Hex.ToUpperInvariant()] } else { $Hex }
+        return $this.Raw.ConvertFrom($h)
+    }
+    return $o
+}
+
 function Start-WinJitterLabGui {
     Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
 
-    $reader = New-Object System.Xml.XmlNodeReader ([xml]$script:WpfXaml)
+    $script:IsLightTheme = Test-WjlLightTheme
+    $isLight = [bool]$script:IsLightTheme
+    $mainXaml = ConvertTo-WjlThemeXaml -Xaml $script:WpfXaml -IsLight $isLight
+    $reader = New-Object System.Xml.XmlNodeReader ([xml]$mainXaml)
     $win    = [Windows.Markup.XamlReader]::Load($reader)
+    if (-not ('WjlDwmTheme' -as [type])) {
+        try { Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class WjlDwmTheme { [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr h, int a, ref int v, int s); public static void Apply(IntPtr h, bool l) { if (h == IntPtr.Zero) return; int d = l ? 0 : 1; DwmSetWindowAttribute(h, 20, ref d, 4); int c = l ? 0x00E7E1DD : 0x000B0909; DwmSetWindowAttribute(h, 35, ref c, 4); } }' -ErrorAction SilentlyContinue } catch {}
+    }
+    $win.Tag = $isLight
+    $win.Add_SourceInitialized({ param($s,$e) try { if ('WjlDwmTheme' -as [type]) { [WjlDwmTheme]::Apply((New-Object System.Windows.Interop.WindowInteropHelper($s)).Handle, [bool]$s.Tag) } } catch {} })
 
     $ctl = @{}
     foreach ($name in @(
-        'AdminBadge','AdminBadgeText','LblSafeBadge','BtnLangEn','BtnLangEs','BtnOpenCs2Lab',
+        'AdminBadge','AdminBadgeText','LblSafeBadge','BtnLangEn','BtnLangEs',
         'LblAimGame','LblAimStream','LblAimRtc','LblAuditBadge','LblGradeBadge',
         'LblCardPing','LblCardLoss','LblCardDl','LblCardUl','LblStep1','LblStep2','LblStep3',
         'LblWaveHdr','LblDistHdr','LblAuditHdr','LblLogHdr','LblMapHdr',
         'TxtPublicIp','TxtIsp','TxtEdge','TxtNic',
         'AimGameBox','TxtAimGame','AimStreamBox','TxtAimStream','AimRtcBox','TxtAimRtc',
-        'AuditBox','TxtAuditScore','GradeBox','TxtGrade',
+        'AuditBox','AuditArcPath','TxtAuditScore','GradeBox','TxtGrade',
         'TxtLivePing','TxtLiveJitter','TxtPingRange','TxtLossPct','TxtLossCounts','TxtPhase','TxtTargetLabel',
         'TxtDlMbps','BarDl','TxtDlBloat','TxtUlMbps','BarUl','TxtUlBloat',
-        'BtnTabTelemetry','BtnTabAudit','BtnRescanAudit','PanelTelemetry','PanelAudit','LstAudit','TxtLog',
+        'BtnTabTelemetry','BtnTabAudit','BtnRescanAudit','PanelTelemetry','PanelAudit','PnlAudit','BadgeAuditSummary','TxtAuditSummary','TxtLog',
         'Step1Box','TxtStep1','Step2Box','TxtStep2','Step3Box','TxtStep3',
         'ChartCanvas','TxtChartScale','DistCanvas','TxtDistLegend',
         'LblHop1','TxtHop1','LblHop2','TxtHop2','LblHop3','TxtHop3','TxtVerdict',
@@ -1530,7 +2137,7 @@ function Start-WinJitterLabGui {
         $ctl[$name] = $win.FindName($name)
     }
 
-    $brushConv = New-Object Windows.Media.BrushConverter
+    $brushConv = New-WjlBrushConverter -IsLight $isLight
     $isAdminNow = Test-IsAdmin
     if ($isAdminNow) {
         $ctl.AdminBadge.Background     = $brushConv.ConvertFrom('#064E3B')
@@ -1565,68 +2172,66 @@ function Start-WinJitterLabGui {
 
         $cnt = @($selectedOptions.Values | Where-Object { $_ -eq $true }).Count
         if ($isEs) {
-            $win.Title = & $u 'WinJitterLab v4.3 - Telemetr\u00EDa Bufferbloat CS2 y FACEIT, Mapa Regional y Optimizador de Red'
-            $ctl.AdminBadgeText.Text     = if ($isAdminNow) { 'MODO ADMIN' } else { 'SOLO LECTURA (Pulsa Optimizar para Elevar)' }
-            $ctl.LblSafeBadge.Text       = 'SEGURO FACEIT | VAC | VANGUARD'
-            $ctl.BtnOpenCs2Lab.Content   = 'WinCS2Lab (PC y FPS)'
-            $ctl.LblAimGame.Text         = 'CS2 GAMING'
-            $ctl.LblAimStream.Text       = 'STREAMING'
-            $ctl.LblAimRtc.Text          = 'VOZ / RTC'
-            $ctl.LblAuditBadge.Text      = 'RED AUDIT'
-            $ctl.LblGradeBadge.Text      = 'NOTA BLOAT'
-            $ctl.LblCardPing.Text        = 'PING Y JITTER EN VIVO'
-            $ctl.LblCardLoss.Text        = & $u 'P\u00C9RDIDA DE PAQUETES'
+            $win.Title = & $u 'WinJitterLab v4.7 - Ajustes Solo Red y Lab UDP Unidireccional'
+            $ctl.AdminBadgeText.Text     = if ($isAdminNow) { 'MODO ADMIN' } else { 'SOLO LECTURA' }
+            $ctl.LblSafeBadge.Text       = 'FACEIT | VAC | VANGUARD'
+            $ctl.LblAimGame.Text         = 'CS2 '
+            $ctl.LblAimStream.Text       = 'STRM '
+            $ctl.LblAimRtc.Text          = 'RTC '
+            $ctl.LblAuditBadge.Text      = 'AUDIT'
+            $ctl.LblGradeBadge.Text      = 'NOTA '
+            $ctl.LblCardPing.Text        = 'PING UDP Y JITTER UNIDIRECCIONAL'
+            $ctl.LblCardLoss.Text        = & $u 'P\u00C9RDIDA UDP REAL (SIN FALSOS)'
             $ctl.LblCardDl.Text          = 'VELOCIDAD DESCARGA'
             $ctl.LblCardUl.Text          = 'VELOCIDAD SUBIDA'
-            $ctl.LblStep1.Text           = '1. REPOSO'
+            $ctl.LblStep1.Text           = '1. REPOSO (UDP)'
             $ctl.LblStep2.Text           = '2. CARGA DESCARGA'
             $ctl.LblStep3.Text           = '3. CARGA SUBIDA'
-            $ctl.LblWaveHdr.Text         = & $u 'GR\u00C1FICO INTERPOLADO 60Hz PING Y JITTER (ICMP LIMPIO 5Hz)'
-            $ctl.LblDistHdr.Text         = & $u 'DISTRIBUCI\u00D3N DE LATENCIA (M\u00CDN / MED / P95)'
-            $ctl.LblAuditHdr.Text        = & $u 'AUDITOR\u00CDA DE RED Y BUFFERBLOAT CS2 (EN VIVO)'
+            $ctl.LblWaveHdr.Text         = & $u 'GR\u00C1FICO 60Hz UDP UNIDIRECCIONAL (UDP/123 PURO 10Hz)'
+            $ctl.LblDistHdr.Text         = & $u 'DISTRIBUCI\u00D3N DE LATENCIA UDP (M\u00CDN / MED / P95)'
+            $ctl.LblAuditHdr.Text        = & $u 'AUDITOR\u00CDA DE RED Y BUFFERBLOAT (EN VIVO)'
             $ctl.LblLogHdr.Text          = & $u 'REGISTRO EN VIVO DE OPTIMIZACI\u00D3N Y RESTAURACI\u00D3N'
             $ctl.LblMapHdr.Text          = 'MAPA DE RUTA REGIONAL'
-            $ctl.BtnTabTelemetry.Content = & $u 'Telemetr\u00EDa y Velocidad'
+            $ctl.BtnTabTelemetry.Content = & $u 'Telemetr\u00EDa UDP'
             $ctl.BtnRescanAudit.Content  = 'Reescanear'
             $ctl.BtnFiltAll.Content      = 'Todos'
             $ctl.BtnScanServers.Content  = 'Reescanear'
             $ctl.BtnUseCustom.Content    = 'Usar IP'
-            $ctl.ChkLoopTest.Content     = 'Bucle Continuo'
-            $ctl.BtnOneClick.Content     = & $u 'Optimizar 1-Clic (CS2 \u00D3ptimo)'
+            $ctl.ChkLoopTest.Content     = 'Bucle'
+            $ctl.BtnOneClick.Content     = 'Optimizar Red 1-Clic'
             $ctl.BtnCustomize.Content    = "Personalizar ($cnt/$($selectedOptions.Count))"
-            $ctl.BtnRevert.Content       = 'Restaurar'
+            $ctl.BtnRevert.Content       = 'Restaurar Todo'
             $ctl.BtnMapZoom.Content      = if ($state -and $state.MapMode -eq 'WORLD') { & $u 'Regi\u00F3n' } else { 'Mundo' }
         } else {
-            $win.Title = 'WinJitterLab v4.3 - CS2 & FACEIT Bufferbloat Telemetry, Regional Map & Network-Only Optimizer'
-            $ctl.AdminBadgeText.Text     = if ($isAdminNow) { 'ADMIN MODE' } else { 'READ-ONLY (Click Optimize to Elevate)' }
-            $ctl.LblSafeBadge.Text       = 'FACEIT | VAC | VANGUARD SAFE'
-            $ctl.BtnOpenCs2Lab.Content   = 'WinCS2Lab (PC & FPS)'
-            $ctl.LblAimGame.Text         = 'CS2 GAMING'
-            $ctl.LblAimStream.Text       = 'STREAMING'
-            $ctl.LblAimRtc.Text          = 'VOICE / RTC'
-            $ctl.LblAuditBadge.Text      = 'NET AUDIT'
-            $ctl.LblGradeBadge.Text      = 'BLOAT GRADE'
-            $ctl.LblCardPing.Text        = 'LIVE PING & JITTER'
-            $ctl.LblCardLoss.Text        = 'PACKET LOSS & STATUS'
+            $win.Title = 'WinJitterLab v4.7 - Network-Only Tweaks & One-Way UDP Jitter Lab'
+            $ctl.AdminBadgeText.Text     = if ($isAdminNow) { 'ADMIN MODE' } else { 'READ-ONLY' }
+            $ctl.LblSafeBadge.Text       = 'FACEIT | VAC | VANGUARD'
+            $ctl.LblAimGame.Text         = 'CS2 '
+            $ctl.LblAimStream.Text       = 'STRM '
+            $ctl.LblAimRtc.Text          = 'RTC '
+            $ctl.LblAuditBadge.Text      = 'AUDIT'
+            $ctl.LblGradeBadge.Text      = 'BLOAT '
+            $ctl.LblCardPing.Text        = 'LIVE UDP PING & ONE-WAY JITTER'
+            $ctl.LblCardLoss.Text        = 'REAL UDP PACKET LOSS'
             $ctl.LblCardDl.Text          = 'DOWNLOAD SPEED'
             $ctl.LblCardUl.Text          = 'UPLOAD SPEED'
-            $ctl.LblStep1.Text           = '1. UNLOADED'
+            $ctl.LblStep1.Text           = '1. UNLOADED (UDP)'
             $ctl.LblStep2.Text           = '2. DOWNLOAD LOAD'
             $ctl.LblStep3.Text           = '3. UPLOAD LOAD'
-            $ctl.LblWaveHdr.Text         = '60Hz INTERPOLATED PING & JITTER WAVEFORM (5Hz CLEAN ICMP)'
-            $ctl.LblDistHdr.Text         = 'LATENCY SPREAD DISTRIBUTION (MIN / MED / P95)'
-            $ctl.LblAuditHdr.Text        = 'WINDOWS 11 CS2 NETWORK & BUFFERBLOAT AUDIT (LIVE)'
+            $ctl.LblWaveHdr.Text         = '60Hz INTERPOLATED ONE-WAY UDP WAVEFORM (10Hz PURE UDP/123)'
+            $ctl.LblDistHdr.Text         = 'UDP LATENCY SPREAD DISTRIBUTION (MIN / MED / P95)'
+            $ctl.LblAuditHdr.Text        = 'WINDOWS 11 NETWORK & BUFFERBLOAT AUDIT (LIVE)'
             $ctl.LblLogHdr.Text          = 'LIVE OPTIMIZER & RESTORE LOG'
             $ctl.LblMapHdr.Text          = 'REGIONAL ROUTE MAP'
-            $ctl.BtnTabTelemetry.Content = 'Live Telemetry & Speedtest'
-            $ctl.BtnRescanAudit.Content  = 'Rescan Audit'
+            $ctl.BtnTabTelemetry.Content = 'One-Way UDP Telemetry'
+            $ctl.BtnRescanAudit.Content  = 'Rescan'
             $ctl.BtnFiltAll.Content      = 'All'
             $ctl.BtnScanServers.Content  = 'Rescan'
             $ctl.BtnUseCustom.Content    = 'Use IP'
-            $ctl.ChkLoopTest.Content     = 'Continuous Loop'
-            $ctl.BtnOneClick.Content     = '1-Click Optimize (CS2 Optimal)'
+            $ctl.ChkLoopTest.Content     = 'Loop'
+            $ctl.BtnOneClick.Content     = '1-Click Net Optimize'
             $ctl.BtnCustomize.Content    = "Customize ($cnt/$($selectedOptions.Count))"
-            $ctl.BtnRevert.Content       = 'Restore'
+            $ctl.BtnRevert.Content       = 'Restore All'
             $ctl.BtnMapZoom.Content      = if ($state -and $state.MapMode -eq 'WORLD') { 'Region' } else { 'World' }
         }
         if ($state -and $state.AuditSnap) {
@@ -1639,15 +2244,6 @@ function Start-WinJitterLabGui {
     }
     $ctl.BtnLangEn.Add_Click({ & $applyUiLanguage 'en' $true })
     $ctl.BtnLangEs.Add_Click({ & $applyUiLanguage 'es' $true })
-    $ctl.BtnOpenCs2Lab.Add_Click({
-        try {
-            $csDir = Join-Path $env:USERPROFILE 'WinCS2Lab'
-            if (-not (Test-Path $csDir)) { New-Item -Path $csDir -ItemType Directory -Force -ErrorAction SilentlyContinue | Out-Null }
-            Set-Content -Path (Join-Path $csDir 'lang.txt') -Value $script:UiLang -Encoding ASCII -Force -ErrorAction SilentlyContinue
-            Start-Process -FilePath 'powershell.exe' -ArgumentList "-NoProfile -ExecutionPolicy Bypass -Command `"irm https://raw.githubusercontent.com/WinOptimusPrime/WinCS2Lab/main/WinCS2Lab.ps1 | iex`""
-            $state.Footer = if ($script:UiLang -eq 'es') { 'Abriendo WinCS2Lab (Suite completa de Windows 11 y Auto-OC NVIDIA)...' } else { 'Launching companion tool WinCS2Lab (Full Windows 11 & NVIDIA Auto-OC)...' }
-        } catch {}
-    })
     $logQueue = New-Object System.Collections.Concurrent.ConcurrentQueue[string]
 
     $state = [hashtable]::Synchronized(@{
@@ -1671,11 +2267,18 @@ function Start-WinJitterLabGui {
         UserLat       = 52.37
         UserLon       = 4.90
         UserCity      = 'YOU'
-        TargetIp      = '1.1.1.1'
-        TargetName    = 'Cloudflare Anycast (1.1.1.1)'
+        TargetIp      = '162.159.200.1'
+        TargetName    = 'Cloudflare One-Way UDP (162.159.200.1)'
+        TargetProto   = 'UDP'
+        UdpTargetIp   = '162.159.200.1'
+        UdpActive     = $false
+        UpAvgJit      = $null
+        DnAvgJit      = $null
+        UpSpread      = $null
+        DnSpread      = $null
         TargetLat     = 52.37
         TargetLon     = 4.90
-        TargetCode    = 'EDGE'
+        TargetCode    = 'UDP'
         ServersReady  = $false
         ServersList   = @()
         FilteredList  = @()
@@ -1706,6 +2309,7 @@ function Start-WinJitterLabGui {
         UnloadedLost  = 0
         LoadedSent    = 0
         LoadedLost    = 0
+        RelayIcmpDrops= 0
         Grade         = '--'
         GradeColor    = '#71717A'
         AimGame       = '--'
@@ -1726,7 +2330,8 @@ function Start-WinJitterLabGui {
     # Pre-capture helper function definitions for isolated background Audit / Optimize / Restore runspaces (WinCS2Lab pattern)
     $fnDefs = @{}
     foreach ($fnName in @(
-        'Test-IsAdmin','Get-ActiveEthernetAdapter','Get-NicClassRegPath','Get-PowerCfgAcIndex','Wait-NicUp',
+        'Test-IsAdmin','Test-IsTetherOrUsbAdapter','Test-SavedAdapterIsTetherOrUsb','Get-ActiveEthernetAdapter','Get-AnyPhysicalEthernetAdapter','Get-ActiveWifiAdapter','Test-IsLaptopDevice','Get-CpuRssEligibility',
+        'Get-NicClassRegPath','Get-PowerCfgAcIndex','Wait-NicUp',
         'Test-LoopbackTcp','Save-BaselineOnce','Resolve-NicEnumValue','Write-AppLog','Get-DefaultNetworkOptions',
         'Get-NetworkAuditSnapshot','Invoke-OneClickOptimizeAction','Invoke-RestoreSavedDefaultsAction'
     )) {
@@ -1835,9 +2440,30 @@ function Start-WinJitterLabGui {
                     $S.LinkSpeedBps = if ($null -ne $wifiOnly.Speed) { [int64]$wifiOnly.Speed } else { [int64]0 }
                     $cfg = Get-NetIPConfiguration -InterfaceIndex $wifiOnly.ifIndex -ErrorAction SilentlyContinue
                     if ($cfg -and $cfg.IPv4DefaultGateway) { $S.Gateway = ($cfg.IPv4DefaultGateway | Select-Object -First 1).NextHop }
+                } else {
+                    $ni = [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() |
+                        Where-Object { $_.OperationalStatus -eq 'Up' -and $_.NetworkInterfaceType -ne 'Loopback' -and $_.NetworkInterfaceType -ne 'Tunnel' } |
+                        Sort-Object -Property Speed -Descending | Select-Object -First 1
+                    if ($ni) {
+                        $spd = if ($ni.Speed -ge 1000000000) { ("{0:F1} Gbps" -f ($ni.Speed / 1e9)) } else { ("{0:F0} Mbps" -f ($ni.Speed / 1e6)) }
+                        $S.NicText = "$($ni.Name) ($spd)"
+                        $S.LinkSpeed = $spd; $S.LinkSpeedBps = [int64]$ni.Speed
+                        $gw = $ni.GetIPProperties().GatewayAddresses | Where-Object { $_.Address.AddressFamily -eq 'InterNetwork' } | Select-Object -First 1
+                        if ($gw) { $S.Gateway = $gw.Address.ToString() }
+                    }
                 }
             }
-        } catch {}
+        } catch {
+            try {
+                $ni = [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() |
+                    Where-Object { $_.OperationalStatus -eq 'Up' -and $_.NetworkInterfaceType -ne 'Loopback' -and $_.NetworkInterfaceType -ne 'Tunnel' } |
+                    Sort-Object -Property Speed -Descending | Select-Object -First 1
+                if ($ni) {
+                    $spd = if ($ni.Speed -ge 1000000000) { ("{0:F1} Gbps" -f ($ni.Speed / 1e9)) } else { ("{0:F0} Mbps" -f ($ni.Speed / 1e6)) }
+                    $S.NicText = "$($ni.Name) ($spd)"
+                }
+            } catch {}
+        }
 
         try {
             $ipInfo = Invoke-RestMethod -Uri 'https://ipinfo.io/json' -TimeoutSec 4 -ErrorAction Stop
@@ -1873,51 +2499,65 @@ function Start-WinJitterLabGui {
             }
         } catch {}
 
-        $S.Footer = 'Scanning 22 FACEIT, Valve CS2 & DNS relays across Europe, NA & Asia...'
+        $S.Footer = 'Scanning One-Way UDP/123 endpoints + 22 FACEIT & Valve CS2 relays...'
         $candidates = @(
-            @{ Name = 'FACEIT Amsterdam';     Tag = 'FACEIT'; Code = 'F-AMS'; IP = '5.200.20.245';    Lat = 52.37;    Lon = 4.90 }
-            @{ Name = 'FACEIT Rotterdam';     Tag = 'FACEIT'; Code = 'F-RTM'; IP = '213.163.76.133';  Lat = 51.92;    Lon = 4.48 }
-            @{ Name = 'FACEIT Frankfurt';     Tag = 'FACEIT'; Code = 'F-FRA'; IP = '188.122.68.53';   Lat = 50.11;    Lon = 8.68 }
-            @{ Name = 'FACEIT London';        Tag = 'FACEIT'; Code = 'F-LON'; IP = '34.89.0.1';       Lat = 51.51;    Lon = -0.13 }
-            @{ Name = 'FACEIT Helsinki';      Tag = 'FACEIT'; Code = 'F-HEL'; IP = '35.228.0.1';      Lat = 60.17;    Lon = 24.94 }
-            @{ Name = 'FACEIT Virginia';      Tag = 'FACEIT'; Code = 'F-IAD'; IP = '34.86.1.1';       Lat = 39.04;    Lon = -77.49 }
-            @{ Name = 'Valve CS2 Amsterdam';  Tag = 'VALVE';  Code = 'AMS';   IP = '155.133.248.34';  Lat = 52.37;    Lon = 4.90 }
-            @{ Name = 'Valve CS2 Paris';      Tag = 'VALVE';  Code = 'PAR';   IP = '162.254.197.36';  Lat = 48.86;    Lon = 2.35 }
-            @{ Name = 'Valve CS2 Frankfurt';  Tag = 'VALVE';  Code = 'FRA';   IP = '155.133.226.68';  Lat = 50.11;    Lon = 8.68 }
-            @{ Name = 'Valve CS2 London';     Tag = 'VALVE';  Code = 'LHR';   IP = '162.254.196.65';  Lat = 51.51;    Lon = -0.13 }
-            @{ Name = 'Valve CS2 Helsinki';   Tag = 'VALVE';  Code = 'HEL';   IP = '95.172.65.1';     Lat = 60.17;    Lon = 24.94 }
-            @{ Name = 'Valve CS2 Vienna';     Tag = 'VALVE';  Code = 'VIE';   IP = '146.66.155.1';    Lat = 48.21;    Lon = 16.37 }
-            @{ Name = 'Valve CS2 Stockholm';  Tag = 'VALVE';  Code = 'STO';   IP = '162.254.199.169'; Lat = 59.33;    Lon = 18.07 }
-            @{ Name = 'Valve CS2 Warsaw';     Tag = 'VALVE';  Code = 'WAW';   IP = '155.133.230.34';  Lat = 52.23;    Lon = 21.01 }
-            @{ Name = 'Valve CS2 Madrid';     Tag = 'VALVE';  Code = 'MAD';   IP = '155.133.246.34';  Lat = 40.42;    Lon = -3.70 }
-            @{ Name = 'Valve CS2 Virginia';   Tag = 'VALVE';  Code = 'IAD';   IP = '162.254.192.100'; Lat = 39.04;    Lon = -77.49 }
-            @{ Name = 'Valve CS2 Chicago';    Tag = 'VALVE';  Code = 'ORD';   IP = '162.254.193.46';  Lat = 41.88;    Lon = -87.63 }
-            @{ Name = 'Valve CS2 LosAngeles'; Tag = 'VALVE';  Code = 'LAX';   IP = '162.254.195.44';  Lat = 34.05;    Lon = -118.24 }
-            @{ Name = 'Valve CS2 Singapore';  Tag = 'VALVE';  Code = 'SGP';   IP = '103.28.54.16';    Lat = 1.35;     Lon = 103.82 }
-            @{ Name = 'Valve CS2 Tokyo';      Tag = 'VALVE';  Code = 'TYO';   IP = '155.133.245.1';   Lat = 35.68;    Lon = 139.65 }
-            @{ Name = 'Cloudflare Edge';      Tag = 'DNS';    Code = $edgeCode; IP = '1.1.1.1';       Lat = $edgeLat; Lon = $edgeLon }
-            @{ Name = 'Google DNS';           Tag = 'DNS';    Code = 'GOOG';  IP = '8.8.8.8';         Lat = $edgeLat; Lon = $edgeLon }
+            @{ Name = 'Cloudflare One-Way UDP'; Tag = 'UDP';    Code = "UDP-$edgeCode"; IP = '162.159.200.1'; Lat = $edgeLat; Lon = $edgeLon; Proto = 'UDP' }
+            @{ Name = 'Google One-Way UDP';     Tag = 'UDP';    Code = 'UDP-G';         IP = '216.239.35.12'; Lat = $edgeLat; Lon = $edgeLon; Proto = 'UDP' }
+            @{ Name = 'FACEIT Amsterdam';     Tag = 'FACEIT'; Code = 'F-AMS'; IP = '5.200.20.245';    Lat = 52.37;    Lon = 4.90;   Proto = 'ICMP' }
+            @{ Name = 'FACEIT Rotterdam';     Tag = 'FACEIT'; Code = 'F-RTM'; IP = '213.163.76.133';  Lat = 51.92;    Lon = 4.48;   Proto = 'ICMP' }
+            @{ Name = 'FACEIT Frankfurt';     Tag = 'FACEIT'; Code = 'F-FRA'; IP = '188.122.68.53';   Lat = 50.11;    Lon = 8.68;   Proto = 'ICMP' }
+            @{ Name = 'FACEIT London';        Tag = 'FACEIT'; Code = 'F-LON'; IP = '34.89.0.1';       Lat = 51.51;    Lon = -0.13;  Proto = 'ICMP' }
+            @{ Name = 'FACEIT Helsinki';      Tag = 'FACEIT'; Code = 'F-HEL'; IP = '35.228.0.1';      Lat = 60.17;    Lon = 24.94;  Proto = 'ICMP' }
+            @{ Name = 'FACEIT Virginia';      Tag = 'FACEIT'; Code = 'F-IAD'; IP = '34.86.1.1';       Lat = 39.04;    Lon = -77.49; Proto = 'ICMP' }
+            @{ Name = 'Valve CS2 Amsterdam';  Tag = 'VALVE';  Code = 'AMS';   IP = '155.133.248.34';  Lat = 52.37;    Lon = 4.90;   Proto = 'ICMP' }
+            @{ Name = 'Valve CS2 Paris';      Tag = 'VALVE';  Code = 'PAR';   IP = '162.254.197.36';  Lat = 48.86;    Lon = 2.35;   Proto = 'ICMP' }
+            @{ Name = 'Valve CS2 Frankfurt';  Tag = 'VALVE';  Code = 'FRA';   IP = '155.133.226.68';  Lat = 50.11;    Lon = 8.68;   Proto = 'ICMP' }
+            @{ Name = 'Valve CS2 London';     Tag = 'VALVE';  Code = 'LHR';   IP = '162.254.196.65';  Lat = 51.51;    Lon = -0.13;  Proto = 'ICMP' }
+            @{ Name = 'Valve CS2 Helsinki';   Tag = 'VALVE';  Code = 'HEL';   IP = '95.172.65.1';     Lat = 60.17;    Lon = 24.94;  Proto = 'ICMP' }
+            @{ Name = 'Valve CS2 Vienna';     Tag = 'VALVE';  Code = 'VIE';   IP = '146.66.155.1';    Lat = 48.21;    Lon = 16.37;  Proto = 'ICMP' }
+            @{ Name = 'Valve CS2 Stockholm';  Tag = 'VALVE';  Code = 'STO';   IP = '162.254.199.169'; Lat = 59.33;    Lon = 18.07;  Proto = 'ICMP' }
+            @{ Name = 'Valve CS2 Warsaw';     Tag = 'VALVE';  Code = 'WAW';   IP = '155.133.230.34';  Lat = 52.23;    Lon = 21.01;  Proto = 'ICMP' }
+            @{ Name = 'Valve CS2 Madrid';     Tag = 'VALVE';  Code = 'MAD';   IP = '155.133.246.34';  Lat = 40.42;    Lon = -3.70;  Proto = 'ICMP' }
+            @{ Name = 'Valve CS2 Virginia';   Tag = 'VALVE';  Code = 'IAD';   IP = '162.254.192.100'; Lat = 39.04;    Lon = -77.49; Proto = 'ICMP' }
+            @{ Name = 'Valve CS2 Chicago';    Tag = 'VALVE';  Code = 'ORD';   IP = '162.254.193.46';  Lat = 41.88;    Lon = -87.63; Proto = 'ICMP' }
+            @{ Name = 'Valve CS2 LosAngeles'; Tag = 'VALVE';  Code = 'LAX';   IP = '162.254.195.44';  Lat = 34.05;    Lon = -118.24;Proto = 'ICMP' }
+            @{ Name = 'Valve CS2 Singapore';  Tag = 'VALVE';  Code = 'SGP';   IP = '103.28.54.16';    Lat = 1.35;     Lon = 103.82; Proto = 'ICMP' }
+            @{ Name = 'Valve CS2 Tokyo';      Tag = 'VALVE';  Code = 'TYO';   IP = '155.133.245.1';   Lat = 35.68;    Lon = 139.65; Proto = 'ICMP' }
+            @{ Name = 'Cloudflare Edge';      Tag = 'DNS';    Code = $edgeCode; IP = '1.1.1.1';       Lat = $edgeLat; Lon = $edgeLon; Proto = 'ICMP' }
+            @{ Name = 'Google DNS';           Tag = 'DNS';    Code = 'GOOG';  IP = '8.8.8.8';         Lat = $edgeLat; Lon = $edgeLon; Proto = 'ICMP' }
         )
 
-        $pool = [RunspaceFactory]::CreateRunspacePool(1, 22)
+        $pool = [RunspaceFactory]::CreateRunspacePool(1, 24)
         $pool.Open()
         $pingOne = {
             param($C)
-            $p = New-Object System.Net.NetworkInformation.Ping
-            $sw = New-Object System.Diagnostics.Stopwatch
-            $buf = New-Object byte[] 32
-            $opts = New-Object System.Net.NetworkInformation.PingOptions(64, $true)
             $vals = New-Object System.Collections.Generic.List[double]
-            for ($i = 0; $i -lt 4; $i++) {
+            if ($C.Proto -eq 'UDP') {
+                $pr = $null
                 try {
-                    $sw.Restart(); $rep = $p.Send($C.IP, 350, $buf, $opts); $sw.Stop()
-                    if ($rep.Status -eq 'Success' -and $i -gt 0) { $vals.Add($sw.Elapsed.TotalMilliseconds) }
-                } catch {}
-                Start-Sleep -Milliseconds 15
+                    $pr = New-Object WjlUdpOneWayProbe($C.IP, 450, 0)
+                    for ($i = 0; $i -lt 4; $i++) {
+                        $s = $pr.ProbeOnce()
+                        if ($s.Success -and $i -gt 0) { $vals.Add($s.RttMs) }
+                        Start-Sleep -Milliseconds 20
+                    }
+                } catch {} finally { if ($pr) { $pr.Dispose() } }
+            } else {
+                $p = New-Object System.Net.NetworkInformation.Ping
+                $sw = New-Object System.Diagnostics.Stopwatch
+                $buf = New-Object byte[] 32
+                $opts = New-Object System.Net.NetworkInformation.PingOptions(64, $true)
+                for ($i = 0; $i -lt 4; $i++) {
+                    try {
+                        $sw.Restart(); $rep = $p.Send($C.IP, 350, $buf, $opts); $sw.Stop()
+                        if ($rep.Status -eq 'Success' -and $i -gt 0) { $vals.Add($sw.Elapsed.TotalMilliseconds) }
+                    } catch {}
+                    Start-Sleep -Milliseconds 15
+                }
             }
             if ($vals.Count -gt 0) {
                 return [PSCustomObject]@{
-                    Name = $C.Name; Tag = $C.Tag; Code = $C.Code; IP = $C.IP; Lat = [double]$C.Lat; Lon = [double]$C.Lon
+                    Name = $C.Name; Tag = $C.Tag; Code = $C.Code; IP = $C.IP; Lat = [double]$C.Lat; Lon = [double]$C.Lon; Proto = $C.Proto
                     PingMs = [Math]::Round(($vals | Measure-Object -Average).Average, 1)
                 }
             }
@@ -1935,24 +2575,30 @@ function Start-WinJitterLabGui {
             $h.PS.Dispose()
         }
         $pool.Close(); $pool.Dispose()
-        $ranked = $ranked | Sort-Object @{ Expression = { if ($_.IP -eq '8.8.8.8') { $_.PingMs + 0.8 } else { $_.PingMs } } }
+        $ranked = $ranked | Sort-Object @{ Expression = { if ($_.Tag -eq 'UDP') { $_.PingMs - 100.0 } elseif ($_.IP -eq '8.8.8.8') { $_.PingMs + 0.8 } else { $_.PingMs } } }
         $S.ServersList = @($ranked)
         if ($ranked.Count -gt 0) {
-            # Prefer closest Valve CS2 SDR relay as default test target (FACEIT i3D hosts rate-limit ICMP echo replies; still selectable manually)
-            $best = $ranked[0]
-            $bestValve = $ranked | Where-Object { $_.Tag -eq 'VALVE' } | Select-Object -First 1
-            if ($bestValve -and ($bestValve.PingMs -le ($best.PingMs + 4.0))) { $best = $bestValve }
-            $S.TargetIp   = $best.IP; $S.TargetName = "$($best.Name) ($($best.IP))"
+            # Default primary target = fastest One-Way UDP/123 endpoint (true separate Upload & Download jitter!)
+            $bestUdp = $ranked | Where-Object { $_.Tag -eq 'UDP' } | Select-Object -First 1
+            if ($bestUdp) {
+                $S.UdpTargetIp = $bestUdp.IP
+                $best = $bestUdp
+            } else {
+                $best = $ranked[0]
+                $bestValve = $ranked | Where-Object { $_.Tag -eq 'VALVE' } | Select-Object -First 1
+                if ($bestValve -and ($bestValve.PingMs -le ($best.PingMs + 4.0))) { $best = $bestValve }
+            }
+            $S.TargetIp   = $best.IP; $S.TargetName = "$($best.Name) ($($best.IP))"; $S.TargetProto = $best.Proto
             $S.TargetLat  = $best.Lat; $S.TargetLon = $best.Lon; $S.TargetCode = $best.Code
             $S.Hop3Text   = "$($best.PingMs) ms"
         }
         $S.ServersReady = $true
         $S.ListDirty    = $true
         $S.MapDirty     = $true
-        $S.Footer       = "Ready! Mapped $($ranked.Count) FACEIT & Valve CS2 relays. Closest: $($S.TargetName)."
+        $S.Footer       = "Ready! One-Way UDP/123 active + mapped $($ranked.Count) relays. Main target: $($S.TargetName)."
     }
 
-    # --- Full 3-Phase Speedtest + Bufferbloat + Quality Ratings Worker ---
+    # --- Full 3-Phase Speedtest + One-Way UDP Bufferbloat + Quality Ratings Worker ---
     $fullTestBlock = {
         param($S)
         $S.Running  = $true; $S.Mode = 'FULL'; $S.Cancel = $false; $S.RunCount = 0
@@ -1974,6 +2620,7 @@ function Start-WinJitterLabGui {
         $buf    = New-Object byte[] 32
         $opts   = New-Object System.Net.NetworkInformation.PingOptions(64, $true)
         $engine = New-Object WjlSpeedEngine
+        $udpProbe = $null
 
         try {
         do {
@@ -1982,7 +2629,8 @@ function Start-WinJitterLabGui {
             $S.DlMbps = 0.0; $S.UlMbps = 0.0
             $S.DlBloatText = 'DL Active: Waiting...'; $S.UlBloatText = 'UL Active: Waiting...'
             $S.Step1Text = 'Running...'; $S.Step2Text = 'Waiting...'; $S.Step3Text = 'Waiting...'
-            $S.Sent = 0; $S.Lost = 0; $S.UnloadedSent = 0; $S.UnloadedLost = 0; $S.LoadedSent = 0; $S.LoadedLost = 0
+            $S.Sent = 0; $S.Lost = 0; $S.UnloadedSent = 0; $S.UnloadedLost = 0; $S.LoadedSent = 0; $S.LoadedLost = 0; $S.RelayIcmpDrops = 0
+            $S.UpAvgJit = $null; $S.DnAvgJit = $null; $S.UpSpread = $null; $S.DnSpread = $null
             if ($S.RunCount -eq 1) {
                 $S.Grade = '--'; $S.GradeColor = '#64748B'; $S.AimGame = '--'; $S.AimStream = '--'; $S.AimRtc = '--'
                 $S.DistU = $null; $S.DistDl = $null; $S.DistUl = $null; $S.DistDirty = $true
@@ -1990,12 +2638,29 @@ function Start-WinJitterLabGui {
             }
 
             $target = $S.TargetIp; $gw = $S.Gateway; $ispHop = $S.IspHop
-            1..2 | ForEach-Object { try { $null = $ping.Send($target, 400, $buf, $opts) } catch {} }
+            $isDirectUdp = ($S.TargetProto -eq 'UDP' -or $target -in @('162.159.200.1','216.239.35.12'))
+            $udpIp = if ($isDirectUdp) { $target } elseif ($S.UdpTargetIp) { $S.UdpTargetIp } else { '162.159.200.1' }
+            if ($udpProbe) { $udpProbe.Dispose(); $udpProbe = $null }
+
+            # Initialize primary One-Way UDP/123 probe (900ms timeout, 3 warmup packets skipped for loss, auto-failover to Google UDP/123)
+            $udpWorks = $false
+            foreach ($tryIp in @($udpIp, '162.159.200.1', '216.239.35.12') | Select-Object -Unique) {
+                try {
+                    $cand = New-Object WjlUdpOneWayProbe($tryIp, 900, 27017)
+                    $w1 = $cand.ProbeOnce(); $w2 = $cand.ProbeOnce(); $w3 = $cand.ProbeOnce()
+                    if ($w1.Success -or $w2.Success -or $w3.Success) { $udpProbe = $cand; $udpWorks = $true; $S.UdpTargetIp = $tryIp; break }
+                    $cand.Dispose()
+                } catch {}
+            }
+            $S.UdpActive = $udpWorks
+            if (-not $isDirectUdp) {
+                1..2 | ForEach-Object { try { $null = $ping.Send($target, 400, $buf, $opts) } catch {} }
+            }
 
             $pushSample = {
-                param([double]$Ms, [int]$PhaseNum, [ref]$Prev, [ref]$Rfc, [System.Collections.Generic.List[double]]$PhaseList, [bool]$RecordInPhase)
+                param([double]$Ms, [int]$PhaseNum, [ref]$Prev, [ref]$Rfc, [System.Collections.Generic.List[double]]$PhaseList, [bool]$RecordInPhase, [double]$InstJitOverride = -1.0)
                 if ($RecordInPhase -and $null -ne $PhaseList) { $PhaseList.Add($Ms) }
-                $jit = if ($Prev.Value -ge 0) { [Math]::Abs($Ms - $Prev.Value) } else { 0.0 }
+                $jit = if ($InstJitOverride -ge 0) { $InstJitOverride } elseif ($Prev.Value -ge 0) { [Math]::Abs($Ms - $Prev.Value) } else { 0.0 }
                 if ($Prev.Value -ge 0) { $Rfc.Value = $Rfc.Value + ($jit - $Rfc.Value) / 16.0 }
                 $Prev.Value = $Ms; $S.LivePing = $Ms; $S.RfcJit = $Rfc.Value
                 [void]$S.PingHistory.Add($Ms); [void]$S.JitterHistory.Add($jit); [void]$S.PhaseHistory.Add($PhaseNum)
@@ -2008,39 +2673,105 @@ function Start-WinJitterLabGui {
                 }
             }
 
-            # PHASE 1: UNLOADED (4.5s)
-            $S.ActiveStep = 1; $S.Phase = "${runTag}1/3 UNLOADED TEST"
-            $S.Footer = "${runTag}Step 1/3: Measuring clean unloaded ping, jitter & packet loss to $target..."
+            $probeOneTick = {
+                param([bool]$Record, [System.Collections.Generic.List[double]]$UpList, [System.Collections.Generic.List[double]]$DnList, [ref]$PrevUp, [ref]$PrevDn)
+                # ZERO FALSE-POSITIVE PACKET LOSS:
+                # True packet loss (LossOk) is ALWAYS measured from pure One-Way UDP/123 when available,
+                # so ICMP CoPP rate-limiting on Valve Germany / FACEIT relays NEVER fakes user packet loss!
+                $ok = $false; $lossOk = $false; $ms = 0.0; $instJit = -1.0
+                if ($isDirectUdp -and $udpWorks) {
+                    $us = $udpProbe.ProbeOnce()
+                    if ($us.Success) {
+                        $ok = $true; $lossOk = $true; $ms = $us.RttMs
+                        if ($Record -and $null -ne $UpList) { $UpList.Add($us.UpRawMs); $DnList.Add($us.DnRawMs) }
+                        if ($PrevUp.Value -ne [double]::NaN) {
+                            $uD = [Math]::Abs($us.UpRawMs - $PrevUp.Value)
+                            $dD = [Math]::Abs($us.DnRawMs - $PrevDn.Value)
+                            $instJit = [Math]::Max($uD, $dD)
+                        }
+                        $PrevUp.Value = $us.UpRawMs; $PrevDn.Value = $us.DnRawMs
+                    }
+                } else {
+                    try { $sw.Restart(); $rep = $ping.Send($target, 1000, $buf, $opts); $sw.Stop(); if ($rep.Status -eq 'Success') { $ok = $true; $ms = $sw.Elapsed.TotalMilliseconds } } catch {}
+                    if ($udpWorks) {
+                        $us = $udpProbe.ProbeOnce()
+                        if ($us.Success) {
+                            $lossOk = $true
+                            if (-not $ok) { $S.RelayIcmpDrops++ } # Relay rate-limited ICMP while UDP was 100% clean!
+                            if ($Record -and $null -ne $UpList) { $UpList.Add($us.UpRawMs); $DnList.Add($us.DnRawMs) }
+                            if ($PrevUp.Value -ne [double]::NaN) {
+                                $uD = [Math]::Abs($us.UpRawMs - $PrevUp.Value)
+                                $dD = [Math]::Abs($us.DnRawMs - $PrevDn.Value)
+                                $instJit = [Math]::Max($uD, $dD)
+                            }
+                            $PrevUp.Value = $us.UpRawMs; $PrevDn.Value = $us.DnRawMs
+                        }
+                    } else {
+                        # Corporate firewall blocked UDP/123: CoPP-safe single retry on transient Valve/FACEIT ICMP miss
+                        if (-not $ok) {
+                            Start-Sleep -Milliseconds 35
+                            try { $sw.Restart(); $rep2 = $ping.Send($target, 1000, $buf, $opts); $sw.Stop(); if ($rep2.Status -eq 'Success') { $ok = $true; $ms = $sw.Elapsed.TotalMilliseconds } } catch {}
+                        }
+                        $lossOk = $ok
+                    }
+                }
+                if ($Record -and $null -ne $UpList -and $UpList.Count -ge 3) {
+                    $uOw = [WjlUdpOneWayProbe]::ComputeOneWay($UpList.ToArray())
+                    $dOw = [WjlUdpOneWayProbe]::ComputeOneWay($DnList.ToArray())
+                    $S.UpAvgJit = $uOw.AvgJit; $S.DnAvgJit = $dOw.AvgJit
+                    $S.UpSpread = $uOw.SpreadP95; $S.DnSpread = $dOw.SpreadP95
+                }
+                return [PSCustomObject]@{ Ok = $ok; LossOk = $lossOk; Ms = $ms; InstJit = $instJit }
+            }
+
+            $tickSleepMs = if ($isDirectUdp -and $udpWorks) { 95 } else { 250 }
+
+            $upA = [char]0x2191; $dnA = [char]0x2193
+            # PHASE 1: UNLOADED (4.5s) - Pure One-Way UDP Upload & Download
+            $S.ActiveStep = 1; $S.Phase = "${runTag}1/3 UNLOADED (ONE-WAY UDP)"
+            $S.Footer = "${runTag}Step 1/3: Measuring unloaded One-Way UDP Upload ($upA) & Download ($dnA) jitter to $target..."
             $uList = New-Object System.Collections.Generic.List[double]
+            $uUpRaw = New-Object System.Collections.Generic.List[double]
+            $uDnRaw = New-Object System.Collections.Generic.List[double]
             $uGw   = New-Object System.Collections.Generic.List[double]
             $uIsp  = New-Object System.Collections.Generic.List[double]
-            $prevMs = -1.0; $rfcVal = 0.0; $endU = [datetime]::UtcNow.AddSeconds(4.5); $tk = 0
+            $prevMs = -1.0; $rfcVal = 0.0; $prevUp = [double]::NaN; $prevDn = [double]::NaN
+            $endU = [datetime]::UtcNow.AddSeconds(4.5); $tk = 0
             while ([datetime]::UtcNow -lt $endU -and -not $S.Cancel) {
                 $S.Sent++; $S.UnloadedSent++
-                $okPing = $false; $ms = 0.0
-                try { $sw.Restart(); $rep = $ping.Send($target, 800, $buf, $opts); $sw.Stop(); if ($rep.Status -eq 'Success') { $okPing = $true; $ms = $sw.Elapsed.TotalMilliseconds } } catch {}
-                if ($okPing) { & $pushSample $ms 1 ([ref]$prevMs) ([ref]$rfcVal) $uList $true } else { $S.Lost++; $S.UnloadedLost++ }
-                if (($tk % 3 -eq 0) -and $gw) {
+                $pr = & $probeOneTick $true $uUpRaw $uDnRaw ([ref]$prevUp) ([ref]$prevDn)
+                if ($pr.Ok) { & $pushSample $pr.Ms 1 ([ref]$prevMs) ([ref]$rfcVal) $uList $true $pr.InstJit }
+                if (-not $pr.LossOk) { $S.Lost++; $S.UnloadedLost++ }
+                if (($tk % 4 -eq 0) -and $gw) {
                     try { $sw.Restart(); $r1 = $ping.Send($gw, 250, $buf, $opts); $sw.Stop(); if ($r1.Status -eq 'Success') { $uGw.Add($sw.Elapsed.TotalMilliseconds); $S.Hop1Text = ("{0:F2} ms" -f $sw.Elapsed.TotalMilliseconds) } } catch {}
-                } elseif (($tk % 3 -eq 1) -and $ispHop) {
+                } elseif (($tk % 4 -eq 2) -and $ispHop) {
                     try { $sw.Restart(); $r2 = $ping.Send($ispHop, 250, $buf, $opts); $sw.Stop(); if ($r2.Status -eq 'Success') { $uIsp.Add($sw.Elapsed.TotalMilliseconds); $S.Hop2Text = ("{0:F2} ms" -f $sw.Elapsed.TotalMilliseconds) } } catch {}
                 }
-                $tk++; Start-Sleep -Milliseconds 185
+                $tk++; Start-Sleep -Milliseconds $tickSleepMs
             }
             $uStats = & $calcStats $uList.ToArray(); $uGwStats = & $calcStats $uGw.ToArray(); $uIspStats = & $calcStats $uIsp.ToArray()
+            $uUpOw = if ($uUpRaw.Count -ge 3) { [WjlUdpOneWayProbe]::ComputeOneWay($uUpRaw.ToArray()) } else { $null }
+            $uDnOw = if ($uDnRaw.Count -ge 3) { [WjlUdpOneWayProbe]::ComputeOneWay($uDnRaw.ToArray()) } else { $null }
             if ($uStats) {
                 $S.DistU = $uStats; $S.DistDirty = $true
-                $S.Step1Text = ("{0:F1}ms | Jit {1:F2}ms" -f $uStats.Med, $uStats.AvgJit)
-                $S.RangeText = ("Unloaded Min/Med/P95: {0:F1}/{1:F1}/{2:F1} ms" -f $uStats.Min, $uStats.Med, $uStats.P95)
-                $S.Hop3Text  = ("{0:F1} ms (Jit {1:F2})" -f $uStats.Med, $uStats.AvgJit)
+                if ($uUpOw -and $uDnOw) {
+                    $S.Step1Text = ("{0:F1}ms | {1}{2:F2} {3}{4:F2}" -f $uStats.Med, $upA, $uUpOw.AvgJit, $dnA, $uDnOw.AvgJit)
+                    $S.RangeText = ("UDP Min/Med/P95: {0:F1}/{1:F1}/{2:F1} ms" -f $uStats.Min, $uStats.Med, $uStats.P95)
+                    $S.Hop3Text  = ("{0:F1}ms ({1}{2:F2} {3}{4:F2})" -f $uStats.Med, $upA, $uUpOw.AvgJit, $dnA, $uDnOw.AvgJit)
+                } else {
+                    $S.Step1Text = ("{0:F1}ms | Jit {1:F2}ms" -f $uStats.Med, $uStats.AvgJit)
+                    $S.RangeText = ("Unloaded Min/Med/P95: {0:F1}/{1:F1}/{2:F1} ms" -f $uStats.Min, $uStats.Med, $uStats.P95)
+                    $S.Hop3Text  = ("{0:F1} ms (Jit {1:F2})" -f $uStats.Med, $uStats.AvgJit)
+                }
             }
             if ($S.Cancel) { break }
 
             # PHASE 2: FULL DOWNLOAD LOAD (7.0s)
-            $S.ActiveStep = 2; $S.Phase = "${runTag}2/3 DOWNLOAD LOAD"; $S.Step2Text = 'Saturating...'
-            $S.Footer = "${runTag}Step 2/3: Saturating download (6 async streams) & measuring loaded ping/jitter..."
+            $S.ActiveStep = 2; $S.Phase = "${runTag}2/3 DOWNLOAD LOAD (UDP)"; $S.Step2Text = 'Saturating...'
+            $S.Footer = "${runTag}Step 2/3: Saturating download (6 async streams) & measuring One-Way UDP Download ($dnA) jitter..."
             $engine.StartDownload(6)
             $dlList = New-Object System.Collections.Generic.List[double]; $dlGwList = New-Object System.Collections.Generic.List[double]
+            $dlUpRaw = New-Object System.Collections.Generic.List[double]; $dlDnRaw = New-Object System.Collections.Generic.List[double]
             $dlSw = [Diagnostics.Stopwatch]::StartNew(); $lastB = [int64]0; $lastT = 0.0; $endDl = [datetime]::UtcNow.AddSeconds(7.0); $tk = 0
             while ([datetime]::UtcNow -lt $endDl -and -not $S.Cancel) {
                 $el = $dlSw.Elapsed.TotalSeconds
@@ -2050,31 +2781,33 @@ function Start-WinJitterLabGui {
                     $lastB = $curB; $lastT = $el
                 }
                 $S.Sent++; $S.LoadedSent++
-                $okPing = $false; $ms = 0.0
-                try { $sw.Restart(); $rep = $ping.Send($target, 800, $buf, $opts); $sw.Stop(); if ($rep.Status -eq 'Success') { $okPing = $true; $ms = $sw.Elapsed.TotalMilliseconds } } catch {}
-                if ($okPing) { & $pushSample $ms 2 ([ref]$prevMs) ([ref]$rfcVal) $dlList ($el -ge 1.0) } else { $S.Lost++; $S.LoadedLost++ }
-                if (($tk % 3 -eq 0) -and $gw -and $el -ge 1.0) {
+                $pr = & $probeOneTick ($el -ge 1.0) $dlUpRaw $dlDnRaw ([ref]$prevUp) ([ref]$prevDn)
+                if ($pr.Ok) { & $pushSample $pr.Ms 2 ([ref]$prevMs) ([ref]$rfcVal) $dlList ($el -ge 1.0) $pr.InstJit }
+                if (-not $pr.LossOk) { $S.Lost++; $S.LoadedLost++ }
+                if (($tk % 4 -eq 0) -and $gw -and $el -ge 1.0) {
                     try { $sw.Restart(); $r1 = $ping.Send($gw, 300, $buf, $opts); $sw.Stop(); if ($r1.Status -eq 'Success') { $dlGwList.Add($sw.Elapsed.TotalMilliseconds) } } catch {}
                 }
-                $tk++; Start-Sleep -Milliseconds 185
+                $tk++; Start-Sleep -Milliseconds $tickSleepMs
             }
             $dlSec = [Math]::Max(0.5, $dlSw.Elapsed.TotalSeconds); $dlFinalBytes = $engine.TotalBytes; $engine.Stop()
             $S.DlMbps = ($dlFinalBytes * 8.0) / ($dlSec * 1000000.0)
             $dlStats = & $calcStats $dlList.ToArray(); $dlGwStats = & $calcStats $dlGwList.ToArray()
+            $dlDnOw = if ($dlDnRaw.Count -ge 3) { [WjlUdpOneWayProbe]::ComputeOneWay($dlDnRaw.ToArray()) } else { $null }
             $dlBloatMed = if ($dlStats -and $uStats) { [Math]::Max(0.0, $dlStats.Med - $uStats.Med) } else { 0.0 }
             $dlBloatP95 = if ($dlStats -and $uStats) { [Math]::Max(0.0, $dlStats.P95 - $uStats.P95) } else { 0.0 }
             if ($dlStats) { $S.DistDl = $dlStats; $S.DistDirty = $true }
-            $S.DlBloatText = ("DL Active: +{0:F1}ms (P95 +{1:F1}ms)" -f $dlBloatMed, $dlBloatP95)
+            $S.DlBloatText = if ($dlDnOw) { ("DL Active: +{0:F1}ms | {1}Jit {2:F2}ms" -f $dlBloatMed, $dnA, $dlDnOw.AvgJit) } else { ("DL Active: +{0:F1}ms (P95 +{1:F1}ms)" -f $dlBloatMed, $dlBloatP95) }
             $S.Step2Text   = ("{0:F0} Mbps | +{1:F1}ms" -f $S.DlMbps, $dlBloatMed)
             if ($S.Cancel) { break }
 
             Start-Sleep -Milliseconds 350
 
             # PHASE 3: FULL UPLOAD LOAD (7.0s)
-            $S.ActiveStep = 3; $S.Phase = "${runTag}3/3 UPLOAD LOAD"; $S.Step3Text = 'Saturating...'
-            $S.Footer = "${runTag}Step 3/3: Saturating upload (4 async streams) & measuring loaded ping/jitter..."
+            $S.ActiveStep = 3; $S.Phase = "${runTag}3/3 UPLOAD LOAD (UDP)"; $S.Step3Text = 'Saturating...'
+            $S.Footer = "${runTag}Step 3/3: Saturating upload (4 async streams) & measuring One-Way UDP Upload ($upA) jitter..."
             $engine.StartUpload(4)
             $ulList = New-Object System.Collections.Generic.List[double]; $ulGwList = New-Object System.Collections.Generic.List[double]
+            $ulUpRaw = New-Object System.Collections.Generic.List[double]; $ulDnRaw = New-Object System.Collections.Generic.List[double]
             $ulSw = [Diagnostics.Stopwatch]::StartNew(); $lastB = [int64]0; $lastT = 0.0; $endUl = [datetime]::UtcNow.AddSeconds(7.0); $tk = 0
             while ([datetime]::UtcNow -lt $endUl -and -not $S.Cancel) {
                 $el = $ulSw.Elapsed.TotalSeconds
@@ -2084,27 +2817,28 @@ function Start-WinJitterLabGui {
                     $lastB = $curB; $lastT = $el
                 }
                 $S.Sent++; $S.LoadedSent++
-                $okPing = $false; $ms = 0.0
-                try { $sw.Restart(); $rep = $ping.Send($target, 800, $buf, $opts); $sw.Stop(); if ($rep.Status -eq 'Success') { $okPing = $true; $ms = $sw.Elapsed.TotalMilliseconds } } catch {}
-                if ($okPing) { & $pushSample $ms 3 ([ref]$prevMs) ([ref]$rfcVal) $ulList ($el -ge 1.0) } else { $S.Lost++; $S.LoadedLost++ }
-                if (($tk % 3 -eq 0) -and $gw -and $el -ge 1.0) {
+                $pr = & $probeOneTick ($el -ge 1.0) $ulUpRaw $ulDnRaw ([ref]$prevUp) ([ref]$prevDn)
+                if ($pr.Ok) { & $pushSample $pr.Ms 3 ([ref]$prevMs) ([ref]$rfcVal) $ulList ($el -ge 1.0) $pr.InstJit }
+                if (-not $pr.LossOk) { $S.Lost++; $S.LoadedLost++ }
+                if (($tk % 4 -eq 0) -and $gw -and $el -ge 1.0) {
                     try { $sw.Restart(); $r1 = $ping.Send($gw, 300, $buf, $opts); $sw.Stop(); if ($r1.Status -eq 'Success') { $ulGwList.Add($sw.Elapsed.TotalMilliseconds) } } catch {}
                 }
-                $tk++; Start-Sleep -Milliseconds 185
+                $tk++; Start-Sleep -Milliseconds $tickSleepMs
             }
             $ulSec = [Math]::Max(0.5, $ulSw.Elapsed.TotalSeconds); $ulFinalBytes = $engine.TotalBytes; $engine.Stop()
             $S.UlMbps = ($ulFinalBytes * 8.0) / ($ulSec * 1000000.0)
             $ulStats = & $calcStats $ulList.ToArray(); $ulGwStats = & $calcStats $ulGwList.ToArray()
+            $ulUpOw = if ($ulUpRaw.Count -ge 3) { [WjlUdpOneWayProbe]::ComputeOneWay($ulUpRaw.ToArray()) } else { $null }
             $ulBloatMed = if ($ulStats -and $uStats) { [Math]::Max(0.0, $ulStats.Med - $uStats.Med) } else { 0.0 }
             $ulBloatP95 = if ($ulStats -and $uStats) { [Math]::Max(0.0, $ulStats.P95 - $uStats.P95) } else { 0.0 }
             if ($ulStats) { $S.DistUl = $ulStats; $S.DistDirty = $true }
-            $S.UlBloatText = ("UL Active: +{0:F1}ms (P95 +{1:F1}ms)" -f $ulBloatMed, $ulBloatP95)
+            $S.UlBloatText = if ($ulUpOw) { ("UL Active: +{0:F1}ms | {1}Jit {2:F2}ms" -f $ulBloatMed, $upA, $ulUpOw.AvgJit) } else { ("UL Active: +{0:F1}ms (P95 +{1:F1}ms)" -f $ulBloatMed, $ulBloatP95) }
             $S.Step3Text   = ("{0:F0} Mbps | +{1:F1}ms" -f $S.UlMbps, $ulBloatMed)
 
             # QUALITY RATINGS + BUFFERBLOAT GRADE (uses Unloaded Packet Loss so 100%-saturation router tail-drops don't fake idle loss)
             $lossPct = if ($S.UnloadedSent -gt 0) { ($S.UnloadedLost * 100.0) / $S.UnloadedSent } elseif ($S.Sent -gt 0) { ($S.Lost * 100.0) / $S.Sent } else { 0.0 }
             $uMed = if ($uStats) { $uStats.Med } else { 20.0 }
-            $uJit = if ($uStats) { $uStats.AvgJit } else { 2.0 }
+            $uJit = if ($uUpOw -and $uDnOw) { [Math]::Max($uUpOw.AvgJit, $uDnOw.AvgJit) } elseif ($uStats) { $uStats.AvgJit } else { 2.0 }
             $dlSc = [Math]::Max($dlBloatMed, $dlBloatP95 * 0.65); $ulSc = [Math]::Max($ulBloatMed, $ulBloatP95 * 0.65); $worstB = [Math]::Max($dlSc, $ulSc)
 
             if ($lossPct -ge 2.0)                          { $S.Grade = 'F';  $S.GradeColor = '#F43F5E' }
@@ -2136,7 +2870,9 @@ function Start-WinJitterLabGui {
 
             $S.DetectedBng1G = $false
             $notes = New-Object System.Collections.Generic.List[string]
-            if ($uGwStats -and $uIspStats -and $uGwStats.Spread95 -lt 1.0 -and $uIspStats.Spread95 -ge 1.4 -and $uIspStats.Spread95 -le 3.5) {
+            if ($uUpOw -and $uDnOw -and $uUpOw.SpreadP95 -ge 0.85 -and $uUpOw.SpreadP95 -le 3.5 -and $uDnOw.SpreadP95 -le 0.30) {
+                $notes.Add(("GPON/XGS-PON optical DBA proven via One-Way UDP ({0} UL spread {1:F2}ms / {2:F2}ms jit vs {3} DL {4:F2}ms / {5:F2}ms jit: normal ISP fiber upstream TDMA polling)." -f $upA, $uUpOw.SpreadP95, $uUpOw.AvgJit, $dnA, $uDnOw.SpreadP95, $uDnOw.AvgJit))
+            } elseif ($uGwStats -and $uIspStats -and $uGwStats.Spread95 -lt 1.0 -and $uIspStats.Spread95 -ge 1.4 -and $uIspStats.Spread95 -le 3.5) {
                 $notes.Add(("PON fiber DBA detected (LAN {0:F2}ms -> ISP Hop {1:F2}ms: normal ~1-2ms optical upstream scheduling)." -f $uGwStats.Spread95, $uIspStats.Spread95))
             }
             if ($dlBloatP95 -gt 12 -and $dlGwStats -and $uGwStats -and ($dlGwStats.P95 - $uGwStats.P95) -lt 3) {
@@ -2152,11 +2888,13 @@ function Start-WinJitterLabGui {
                 $notes.Add(("Upload bloat (+{0:F1}ms to Router) is in your PC TX queue - click '1-Click Optimize'." -f ($ulGwStats.Med - $uGwStats.Med)))
             }
             if ($notes.Count -eq 0) {
-                $notes.Add(("Grade {0} | CS2 Gaming: {1} | Streaming: {2} | RTC: {3} (Unloaded {4:F1}ms, DL +{5:F1}ms @ {6:F0} Mbps, UL +{7:F1}ms @ {8:F0} Mbps)." -f `
-                    $S.Grade, $S.AimGame, $S.AimStream, $S.AimRtc, $uMed, $dlBloatMed, $S.DlMbps, $ulBloatMed, $S.UlMbps))
+                $owTag = if ($uUpOw -and $uDnOw) { (" | Unloaded UDP {0}{1:F2}ms {2}{3:F2}ms" -f $upA, $uUpOw.AvgJit, $dnA, $uDnOw.AvgJit) } else { "" }
+                $notes.Add(("Grade {0} | CS2 Gaming: {1} | Streaming: {2} | RTC: {3} (Unloaded {4:F1}ms{5}, DL +{6:F1}ms @ {7:F0} Mbps, UL +{8:F1}ms @ {9:F0} Mbps)." -f `
+                    $S.Grade, $S.AimGame, $S.AimStream, $S.AimRtc, $uMed, $owTag, $dlBloatMed, $S.DlMbps, $ulBloatMed, $S.UlMbps))
             }
             $S.Verdict = ($notes -join ' '); $S.ActiveStep = 0; $S.Phase = "${runTag}COMPLETE - Grade $($S.Grade)"
             if ($uStats) { $S.LivePing = $uStats.Med; $S.AvgJit = $uStats.AvgJit; $S.RfcJit = $uStats.RfcJit }
+            if ($uUpOw -and $uDnOw) { $S.UpAvgJit = $uUpOw.AvgJit; $S.DnAvgJit = $uDnOw.AvgJit; $S.UpSpread = $uUpOw.SpreadP95; $S.DnSpread = $uDnOw.SpreadP95 }
             $S.Footer  = "${runTag}Finished! CS2 Gaming: $($S.AimGame) | Streaming: $($S.AimStream) | RTC: $($S.AimRtc)"
 
             if ($S.LoopEnabled -and -not $S.Cancel) {
@@ -2164,47 +2902,105 @@ function Start-WinJitterLabGui {
                 for ($w = 0; $w -lt 20; $w++) { if ($S.Cancel -or -not $S.LoopEnabled) { break }; Start-Sleep -Milliseconds 100 }
             }
         } while ($S.LoopEnabled -and -not $S.Cancel)
-        } finally { $engine.Stop(); $engine.Dispose(); $S.ActiveStep = 0; $S.Running = $false; $S.Mode = 'IDLE' }
+        } finally { if ($udpProbe) { $udpProbe.Dispose() }; $engine.Stop(); $engine.Dispose(); $S.ActiveStep = 0; $S.Running = $false; $S.Mode = 'IDLE' }
     }
 
-    # --- Live 60Hz Monitor Worker (5Hz rate-limit-safe ICMP probes + 60Hz smooth UI rendering) ---
+    # --- Live 60Hz Monitor Worker (10Hz pure One-Way UDP/123 + 60Hz smooth UI rendering) ---
     $liveMonBlock = {
         param($S)
         $S.Running = $true; $S.Mode = 'MONITOR'; $S.Cancel = $false; $S.ActiveStep = 1
-        $S.Phase = 'LIVE 60Hz MONITOR (5Hz ICMP)'; $S.Sent = 0; $S.Lost = 0; $S.UnloadedSent = 0; $S.UnloadedLost = 0; $S.LoadedSent = 0; $S.LoadedLost = 0
+        $S.Sent = 0; $S.Lost = 0; $S.UnloadedSent = 0; $S.UnloadedLost = 0; $S.LoadedSent = 0; $S.LoadedLost = 0; $S.RelayIcmpDrops = 0
+        $S.UpAvgJit = $null; $S.DnAvgJit = $null; $S.UpSpread = $null; $S.DnSpread = $null
         [void]$S.PingHistory.Clear(); [void]$S.JitterHistory.Clear(); [void]$S.PhaseHistory.Clear()
 
         $target = $S.TargetIp
+        $isDirectUdp = ($S.TargetProto -eq 'UDP' -or $target -in @('162.159.200.1','216.239.35.12'))
+        $udpIp = if ($isDirectUdp) { $target } elseif ($S.UdpTargetIp) { $S.UdpTargetIp } else { '162.159.200.1' }
+        $udpProbe = $null; $udpWorks = $false
+        foreach ($tryIp in @($udpIp, '162.159.200.1', '216.239.35.12') | Select-Object -Unique) {
+            try {
+                $cand = New-Object WjlUdpOneWayProbe($tryIp, 900, 27017)
+                $w1 = $cand.ProbeOnce(); $w2 = $cand.ProbeOnce(); $w3 = $cand.ProbeOnce()
+                if ($w1.Success -or $w2.Success -or $w3.Success) { $udpProbe = $cand; $udpWorks = $true; $S.UdpTargetIp = $tryIp; break }
+                $cand.Dispose()
+            } catch {}
+        }
+        $S.UdpActive = $udpWorks
+        $S.Phase = if ($udpWorks) { 'LIVE 60Hz MONITOR (10Hz ONE-WAY UDP)' } else { 'LIVE 60Hz MONITOR (4Hz ICMP FALLBACK)' }
+
         $ping = New-Object System.Net.NetworkInformation.Ping
         $sw = New-Object System.Diagnostics.Stopwatch; $frameSw = New-Object System.Diagnostics.Stopwatch
         $buf = New-Object byte[] 32; $opts = New-Object System.Net.NetworkInformation.PingOptions(64, $true)
-        $winList = New-Object System.Collections.Generic.List[double]; $prevMs = -1.0; $rfc = 0.0
-        $S.Footer = "Live telemetry on $target (60Hz smooth UI, 5Hz rate-limit-safe ICMP). Click 'Stop Monitor' anytime."
+        $winList = New-Object System.Collections.Generic.List[double]
+        $upWin   = New-Object System.Collections.Generic.List[double]
+        $dnWin   = New-Object System.Collections.Generic.List[double]
+        $prevMs = -1.0; $rfc = 0.0; $prevUp = [double]::NaN; $prevDn = [double]::NaN
+        $upA = [char]0x2191; $dnA = [char]0x2193
+        $cadenceMs = if ($isDirectUdp -and $udpWorks) { 100 } else { 250 }
+        $S.Footer = if ($udpWorks) { "Live One-Way UDP telemetry on $target ($upA UL & $dnA DL separated @ 10Hz, zero false ICMP loss). Click 'Stop' anytime." } else { "Live CoPP-safe ICMP fallback on $target (UDP/123 blocked by firewall). Click 'Stop' anytime." }
 
+        try {
         while (-not $S.Cancel) {
             $frameSw.Restart(); $S.Sent++
-            $ok = $false; $ms = 0.0
-            try { $sw.Restart(); $rep = $ping.Send($target, 800, $buf, $opts); $sw.Stop(); if ($rep.Status -eq 'Success') { $ok = $true; $ms = $sw.Elapsed.TotalMilliseconds } } catch {}
+            $ok = $false; $lossOk = $false; $ms = 0.0; $instJit = -1.0
+            if ($isDirectUdp -and $udpWorks) {
+                $us = $udpProbe.ProbeOnce()
+                if ($us.Success) {
+                    $ok = $true; $lossOk = $true; $ms = $us.RttMs
+                    $upWin.Add($us.UpRawMs); $dnWin.Add($us.DnRawMs)
+                    while ($upWin.Count -gt 120) { $upWin.RemoveAt(0); $dnWin.RemoveAt(0) }
+                    if ($prevUp -ne [double]::NaN) { $instJit = [Math]::Max([Math]::Abs($us.UpRawMs - $prevUp), [Math]::Abs($us.DnRawMs - $prevDn)) }
+                    $prevUp = $us.UpRawMs; $prevDn = $us.DnRawMs
+                }
+            } else {
+                try { $sw.Restart(); $rep = $ping.Send($target, 1000, $buf, $opts); $sw.Stop(); if ($rep.Status -eq 'Success') { $ok = $true; $ms = $sw.Elapsed.TotalMilliseconds } } catch {}
+                if ($udpWorks) {
+                    $us = $udpProbe.ProbeOnce()
+                    if ($us.Success) {
+                        $lossOk = $true
+                        if (-not $ok) { $S.RelayIcmpDrops++ }
+                        $upWin.Add($us.UpRawMs); $dnWin.Add($us.DnRawMs)
+                        while ($upWin.Count -gt 120) { $upWin.RemoveAt(0); $dnWin.RemoveAt(0) }
+                        if ($prevUp -ne [double]::NaN) { $instJit = [Math]::Max([Math]::Abs($us.UpRawMs - $prevUp), [Math]::Abs($us.DnRawMs - $prevDn)) }
+                        $prevUp = $us.UpRawMs; $prevDn = $us.DnRawMs
+                    }
+                } else {
+                    if (-not $ok) {
+                        Start-Sleep -Milliseconds 35
+                        try { $sw.Restart(); $rep2 = $ping.Send($target, 1000, $buf, $opts); $sw.Stop(); if ($rep2.Status -eq 'Success') { $ok = $true; $ms = $sw.Elapsed.TotalMilliseconds } } catch {}
+                    }
+                    $lossOk = $ok
+                }
+            }
+
             if ($ok) {
                 $winList.Add($ms); while ($winList.Count -gt 120) { $winList.RemoveAt(0) }
-                $jit = if ($prevMs -ge 0) { [Math]::Abs($ms - $prevMs) } else { 0.0 }
+                $jit = if ($instJit -ge 0) { $instJit } elseif ($prevMs -ge 0) { [Math]::Abs($ms - $prevMs) } else { 0.0 }
                 if ($prevMs -ge 0) { $rfc = $rfc + ($jit - $rfc) / 16.0 }
                 $prevMs = $ms; $S.LivePing = $ms; $S.RfcJit = $rfc
                 [void]$S.PingHistory.Add($ms); [void]$S.JitterHistory.Add($jit); [void]$S.PhaseHistory.Add(1)
                 while ($S.PingHistory.Count -gt 120)   { $S.PingHistory.RemoveAt(0) }
                 while ($S.JitterHistory.Count -gt 120) { $S.JitterHistory.RemoveAt(0) }
                 while ($S.PhaseHistory.Count -gt 120)  { $S.PhaseHistory.RemoveAt(0) }
+                if ($upWin.Count -ge 3) {
+                    $uOw = [WjlUdpOneWayProbe]::ComputeOneWay($upWin.ToArray())
+                    $dOw = [WjlUdpOneWayProbe]::ComputeOneWay($dnWin.ToArray())
+                    $S.UpAvgJit = $uOw.AvgJit; $S.DnAvgJit = $dOw.AvgJit
+                    $S.UpSpread = $uOw.SpreadP95; $S.DnSpread = $dOw.SpreadP95
+                }
                 if ($winList.Count -ge 2) {
                     $sr = $winList.ToArray() | Sort-Object; $n = $sr.Count
                     $diffs = for ($i=1;$i -lt $winList.Count;$i++) { [Math]::Abs($winList[$i] - $winList[$i-1]) }
                     $aj = ($diffs | Measure-Object -Average).Average; $S.AvgJit = $aj
-                    $S.RangeText = ("Live Min/Med/P95: {0:F1}/{1:F1}/{2:F1} ms" -f $sr[0], $sr[[int]($n*0.5)], $sr[[int]([Math]::Min($n-1,$n*0.95))])
-                    $S.Hop3Text  = ("{0:F1} ms (Jit {1:F2})" -f $sr[[int]($n*0.5)], $aj)
+                    $S.RangeText = ("Live UDP Min/Med/P95: {0:F1}/{1:F1}/{2:F1} ms" -f $sr[0], $sr[[int]($n*0.5)], $sr[[int]([Math]::Min($n-1,$n*0.95))])
+                    $S.Hop3Text  = if ($null -ne $S.UpAvgJit -and $null -ne $S.DnAvgJit) { ("{0:F1}ms ({1}{2:F2} {3}{4:F2})" -f $sr[[int]($n*0.5)], $upA, $S.UpAvgJit, $dnA, $S.DnAvgJit) } else { ("{0:F1} ms (Jit {1:F2})" -f $sr[[int]($n*0.5)], $aj) }
                 }
-            } else { $S.Lost++ }
-            $rem = [int](200 - $frameSw.Elapsed.TotalMilliseconds)
+            }
+            if (-not $lossOk) { $S.Lost++ }
+            $rem = [int]($cadenceMs - $frameSw.Elapsed.TotalMilliseconds)
             if ($rem -gt 1) { Start-Sleep -Milliseconds $rem }
         }
+        } finally { if ($udpProbe) { $udpProbe.Dispose() } }
         $S.ActiveStep = 0; $S.Phase = 'IDLE - Monitor stopped'; $S.Running = $false; $S.Mode = 'IDLE'
     }
 
@@ -2240,7 +3036,7 @@ function Start-WinJitterLabGui {
         $idx = $ctl.LstServers.SelectedIndex
         if ($idx -ge 0 -and $idx -lt $state.FilteredList.Count) {
             $sel = $state.FilteredList[$idx]
-            $state.TargetIp = $sel.IP; $state.TargetName = "$($sel.Name) ($($sel.IP))"
+            $state.TargetIp = $sel.IP; $state.TargetName = "$($sel.Name) ($($sel.IP))"; $state.TargetProto = $sel.Proto
             $state.TargetLat = $sel.Lat; $state.TargetLon = $sel.Lon; $state.TargetCode = $sel.Code
             $state.MapDirty = $true
             $state.Footer = "Routed target to: $($state.TargetName)"
@@ -2248,7 +3044,7 @@ function Start-WinJitterLabGui {
     })
     $ctl.BtnUseCustom.Add_Click({
         $ip = $ctl.TxtCustomIp.Text.Trim()
-        if ($ip) { $state.TargetIp = $ip; $state.TargetName = "Custom ($ip)"; $state.TargetCode = 'CUSTOM'; $state.MapDirty = $true; $state.Footer = "Target set to: $ip" }
+        if ($ip) { $state.TargetIp = $ip; $state.TargetName = "Custom ($ip)"; $state.TargetProto = 'ICMP'; $state.TargetCode = 'CUSTOM'; $state.MapDirty = $true; $state.Footer = "Target set to: $ip" }
     })
     $ctl.ChkLoopTest.Add_Checked({   $state.LoopEnabled = $true })
     $ctl.ChkLoopTest.Add_Unchecked({ $state.LoopEnabled = $false })
@@ -2263,24 +3059,27 @@ function Start-WinJitterLabGui {
         else { & $setActiveTab 'TELEMETRY'; $state.ActiveWorker = & $startBgTask $liveMonBlock @($state) }
     })
     $ctl.BtnCustomize.Add_Click({
-        $cReader = New-Object System.Xml.XmlNodeReader ([xml]$script:CustomizeXaml)
+        $cReader = New-Object System.Xml.XmlNodeReader ([xml](ConvertTo-WjlThemeXaml -Xaml $script:CustomizeXaml -IsLight $isLight))
         $dlg = [Windows.Markup.XamlReader]::Load($cReader)
         $dlg.Owner = $win
         if ($script:UiLang -eq 'es') {
             $dlg.Title = 'Personalizar Red en 1 Clic - WinJitterLab'
-            $dlg.FindName('ModTitle').Text = & $u 'Personalizar M\u00F3dulos de Red CS2 (1 Clic)'
-            $dlg.FindName('ModSub').Text   = & $u 'Las 8 mejoras de bajo jitter est\u00E1n marcadas por defecto. Desmarca lo que quieras omitir.'
-            $dlg.FindName('BtnSelectAll').Content     = 'Marcar Todo'
+            $dlg.FindName('ModTitle').Text = & $u 'Personalizar M\u00F3dulos de Red CS2 y Valorant (1 Clic)'
+            $dlg.FindName('ModSub').Text   = & $u '8 mejoras de bajo jitter marcadas por defecto; DSCP EF 46 es opcional solo para routers CAKE/SQM.'
+            $dlg.FindName('BtnSelectAll').Content     = 'Recomendados (8/9)'
             $dlg.FindName('BtnKeepDns').Content       = 'Todo Excepto DNS'
             $dlg.FindName('BtnSaveCustomize').Content = 'Guardar y Cerrar'
-            $dlg.FindName('OptNicBuffers').Content    = 'Buffers TX y RX del Adaptador NIC (512 / 512)'
-            $dlg.FindName('OptNicOffloads').Content   = 'Desactivar Offloads NIC, EEE e Interrupt Moderation (Checksums ON)'
+            $dlg.FindName('OptNicBuffers').Content    = 'Buffers TX/RX (512/512) + RSS PCIe (Evita Core 0 en 8C+)'
+            $dlg.FindName('OptNicOffloads').Content   = 'Desactivar Offloads NIC, EEE, IntMod + Wi-Fi Bajo Jitter (Checksums ON)'
             $dlg.FindName('OptNicPowerIrq').Content   = & $u 'Ahorro NIC OFF, Modo MSI y Prioridad IRQ Alta'
             $dlg.FindName('OptNdisBindings').Content  = 'Desactivar Filtros NDIS Innecesarios (ms_pacer / LLDP)'
-            $dlg.FindName('OptTcpBbr2Pacing').Content = 'Windows 11 BBRv2 Seguro + Kernel Pacing (always) + Fix Loopback'
+            $dlg.FindName('OptTcpBbr2Pacing').Content = 'Windows 11 BBRv2 Seguro + Kernel Pacing + Higiene TCP + Fix Loopback'
             $dlg.FindName('OptUdpAfdMmcss').Content   = 'UDP URO/USO OFF, TCP RSC OFF, Update P2P OFF y Claves de Red'
             $dlg.FindName('OptCloudflareDns').Content = 'DNS Cloudflare IPv4 e IPv6 (1.1.1.1 / 1.0.0.1)'
             $dlg.FindName('OptLockLink1Gbps').Content = 'Negociar 1.0 Gbps Full Duplex (Menor Jitter y Bufferbloat en NICs 2.5GbE+)'
+            $dlg.FindName('OptDscpQosCake').Content   = 'DSCP EF 46 QoS para CS2 y Valorant (Solo Routers CAKE/SQM)'
+            $dlg.FindName('SubDscpQosCake').Text      = & $u 'Desmarcado por defecto. Act\u00EDvalo solo con router CAKE/SQM (OpenWrt, UniFi, pfSense). Mantiene ms_pacer activo y etiqueta UDP de CS2 y Valorant con EF 46.'
+            $dlg.FindName('LblDebloatCredit').Text    = & $u '\u00BFBuscas debloat completo de Windows 11? Herramienta recomendada:'
         }
         $cMap = [ordered]@{
             NicBuffers    = $dlg.FindName('OptNicBuffers')
@@ -2291,10 +3090,12 @@ function Start-WinJitterLabGui {
             UdpAfdMmcss   = $dlg.FindName('OptUdpAfdMmcss')
             CloudflareDns = $dlg.FindName('OptCloudflareDns')
             LockLink1Gbps = $dlg.FindName('OptLockLink1Gbps')
+            DscpQosCake   = $dlg.FindName('OptDscpQosCake')
         }
         foreach ($k in $cMap.Keys) { $cMap[$k].IsChecked = [bool]$selectedOptions[$k] }
-        $dlg.FindName('BtnSelectAll').Add_Click({ foreach ($k in $cMap.Keys) { $cMap[$k].IsChecked = $true } })
-        $dlg.FindName('BtnKeepDns').Add_Click({   foreach ($k in $cMap.Keys) { $cMap[$k].IsChecked = ($k -ne 'CloudflareDns') } })
+        $dlg.FindName('BtnSelectAll').Add_Click({ foreach ($k in $cMap.Keys) { $cMap[$k].IsChecked = ($k -ne 'DscpQosCake') } })
+        $dlg.FindName('BtnKeepDns').Add_Click({   foreach ($k in $cMap.Keys) { $cMap[$k].IsChecked = ($k -notin @('CloudflareDns','DscpQosCake')) } })
+        $dlg.FindName('BtnOpenWin11Debloat').Add_Click({ try { Start-Process 'https://github.com/Raphire/Win11Debloat' } catch {} })
         $dlg.FindName('BtnSaveCustomize').Add_Click({
             foreach ($k in $cMap.Keys) { $selectedOptions[$k] = [bool]$cMap[$k].IsChecked }
             $cnt = @($selectedOptions.Values | Where-Object { $_ -eq $true }).Count
@@ -2488,14 +3289,15 @@ function Start-WinJitterLabGui {
             $sp = & $proj $slat $slon
             $isSel = ($srv.IP -eq $state.TargetIp)
             $isFaceit = ($srv.Tag -eq 'FACEIT')
-            $dotCol = if ($isSel) { '#FFFFFF' } elseif ($isFaceit) { '#FF5500' } elseif ($srv.Tag -eq 'VALVE') { '#38BDF8' } else { '#94A3B8' }
+            $isUdp = ($srv.Tag -eq 'UDP')
+            $dotCol = if ($isSel) { '#FFFFFF' } elseif ($isUdp) { '#10B981' } elseif ($isFaceit) { '#FF5500' } elseif ($srv.Tag -eq 'VALVE') { '#38BDF8' } else { '#94A3B8' }
             $sz = if ($isSel) { 8.5 } elseif ($isZoomed) { 6.5 } else { 4.8 }
             $el = New-Object Windows.Shapes.Ellipse; $el.Width = $sz; $el.Height = $sz; $el.Fill = $brushConv.ConvertFrom($dotCol)
-            if ($isSel) { $el.Stroke = $brushConv.ConvertFrom($(if ($isFaceit) { '#FF5500' } else { '#38BDF8' })); $el.StrokeThickness = 2 }
+            if ($isSel) { $el.Stroke = $brushConv.ConvertFrom($(if ($isUdp) { '#10B981' } elseif ($isFaceit) { '#FF5500' } else { '#38BDF8' })); $el.StrokeThickness = 2 }
             [Windows.Controls.Canvas]::SetLeft($el, $sp.X - ($sz / 2.0)); [Windows.Controls.Canvas]::SetTop($el, $sp.Y - ($sz / 2.0))
             [void]$mapCanvas.Children.Add($el)
 
-            if ($isZoomed -and ($isSel -or $srv.Tag -in 'FACEIT','VALVE')) {
+            if ($isZoomed -and ($isSel -or $srv.Tag -in 'UDP','FACEIT','VALVE')) {
                 $lx = $sp.X + 6; $ly = $sp.Y - 6
                 $collides = $false
                 if (-not $isSel) {
@@ -2509,7 +3311,7 @@ function Start-WinJitterLabGui {
                     $tag.Text = ("{0} {1:F0}ms" -f $srv.Code, $srv.PingMs)
                     $tag.FontSize = 8.2; $tag.FontFamily = New-Object Windows.Media.FontFamily('Consolas')
                     $tag.FontWeight = if ($isSel) { 'Bold' } else { 'Normal' }
-                    $tag.Foreground = $brushConv.ConvertFrom($(if ($isSel) { '#FFFFFF' } elseif ($isFaceit) { '#FB923C' } else { '#7DD3FC' }))
+                    $tag.Foreground = $brushConv.ConvertFrom($(if ($isSel) { '#F4F4F5' } elseif ($isFaceit) { '#FB923C' } else { '#7DD3FC' }))
                     [Windows.Controls.Canvas]::SetLeft($tag, $lx); [Windows.Controls.Canvas]::SetTop($tag, $ly)
                     [void]$mapCanvas.Children.Add($tag)
                 }
@@ -2518,7 +3320,7 @@ function Start-WinJitterLabGui {
 
         # Tiny Map Legend (bottom-left corner)
         $leg = New-Object Windows.Controls.TextBlock
-        $leg.Text = "Green=YOU  Orange=FACEIT  Cyan=Valve"
+        $leg.Text = "Green=YOU  Emerald=UDP  Orange=FACEIT  Cyan=Valve"
         $leg.FontSize = 8.5; $leg.FontFamily = New-Object Windows.Media.FontFamily('Consolas')
         $leg.Foreground = $brushConv.ConvertFrom('#64748B')
         [Windows.Controls.Canvas]::SetLeft($leg, 6); [Windows.Controls.Canvas]::SetTop($leg, $mh - 15)
@@ -2647,7 +3449,7 @@ function Start-WinJitterLabGui {
     $timer.Interval = [TimeSpan]::FromMilliseconds(16)
     $uiAnim = @{
         Dl = 0.0; Ul = 0.0; YMax = 20.0
-        Ping = $null; Jit = $null; Rfc = $null
+        Ping = $null; Jit = $null; Rfc = $null; UpJit = $null; DnJit = $null
         LastCount = 0; TipFrac = 1.0; LastMode = 'IDLE'
         MonActive = $false; VisP = 0.0; VisJ = 0.0
         MonBufP = (New-Object System.Collections.Generic.List[double])
@@ -2666,7 +3468,7 @@ function Start-WinJitterLabGui {
             $state.FilteredList = $filt
             $selIdx = 0; $i = 0
             foreach ($srv in $filt) {
-                $badge = if ($srv.Tag -eq 'FACEIT') { '[F]' } elseif ($srv.Tag -eq 'VALVE') { '[V]' } else { '[D]' }
+                $badge = if ($srv.Tag -eq 'UDP') { '[U]' } elseif ($srv.Tag -eq 'FACEIT') { '[F]' } elseif ($srv.Tag -eq 'VALVE') { '[V]' } else { '[D]' }
                 [void]$ctl.LstServers.Items.Add(("{0} {1,5:F1}ms  {2}" -f $badge, $srv.PingMs, $srv.Name))
                 if ($srv.IP -eq $state.TargetIp) { $selIdx = $i }
                 $i++
@@ -2689,7 +3491,16 @@ function Start-WinJitterLabGui {
             if (-not $state.Running -and [Math]::Abs([double]$state.LivePing - $uiAnim.Ping) -lt 0.03) { $uiAnim.Ping = [double]$state.LivePing }
             $ctl.TxtLivePing.Text = ("{0:F1}" -f $uiAnim.Ping)
         }
-        if ($null -ne $state.AvgJit) {
+        if ($null -ne $state.UpAvgJit -and $null -ne $state.DnAvgJit) {
+            if ($null -eq $uiAnim.UpJit) { $uiAnim.UpJit = [double]$state.UpAvgJit; $uiAnim.DnJit = [double]$state.DnAvgJit }
+            else {
+                $uiAnim.UpJit = $uiAnim.UpJit + ([double]$state.UpAvgJit - $uiAnim.UpJit) * 0.22
+                $uiAnim.DnJit = $uiAnim.DnJit + ([double]$state.DnAvgJit - $uiAnim.DnJit) * 0.22
+            }
+            if (-not $state.Running -and [Math]::Abs([double]$state.UpAvgJit - $uiAnim.UpJit) -lt 0.01) { $uiAnim.UpJit = [double]$state.UpAvgJit; $uiAnim.DnJit = [double]$state.DnAvgJit }
+            $upCh = [char]0x2191; $dnCh = [char]0x2193
+            $ctl.TxtLiveJitter.Text = if ($script:UiLang -eq 'es') { ("{0} Sub: {1:F2} ms  |  {2} Baj: {3:F2} ms" -f $upCh, $uiAnim.UpJit, $dnCh, $uiAnim.DnJit) } else { ("{0} UL: {1:F2} ms  |  {2} DL: {3:F2} ms" -f $upCh, $uiAnim.UpJit, $dnCh, $uiAnim.DnJit) }
+        } elseif ($null -ne $state.AvgJit) {
             if ($null -eq $uiAnim.Jit) { $uiAnim.Jit = [double]$state.AvgJit; $uiAnim.Rfc = [double]$state.RfcJit }
             else {
                 $uiAnim.Jit = $uiAnim.Jit + ([double]$state.AvgJit - $uiAnim.Jit) * 0.22
@@ -2707,11 +3518,13 @@ function Start-WinJitterLabGui {
         if ($hasIdleSplit -and $state.LoadedSent -gt 0) {
             if ($state.LoadedLost -gt 0) {
                 $ctl.TxtLossCounts.Text = "  ($($state.UnloadedLost)/$($state.UnloadedSent) idle | $($state.LoadedLost)/$($state.LoadedSent) load)"
+            } elseif ($state.RelayIcmpDrops -gt 0) {
+                $ctl.TxtLossCounts.Text = "  (0/$($state.Sent) UDP | ICMP limited)"
             } else {
-                $ctl.TxtLossCounts.Text = "  (0/$($state.Sent) total)"
+                $ctl.TxtLossCounts.Text = "  (0/$($state.Sent) UDP)"
             }
         } else {
-            $ctl.TxtLossCounts.Text = "  ($($state.Lost) / $($state.Sent))"
+            $ctl.TxtLossCounts.Text = if ($state.RelayIcmpDrops -gt 0) { "  ($($state.Lost)/$($state.Sent) UDP | ICMP ltd)" } else { "  ($($state.Lost) / $($state.Sent))" }
         }
         $ctl.TxtPhase.Text = $state.Phase; $ctl.TxtTargetLabel.Text = "Target: $($state.TargetName)"
 
@@ -2731,39 +3544,120 @@ function Start-WinJitterLabGui {
         while ($logQueue.TryDequeue([ref]$logLine)) { $ctl.TxtLog.AppendText("$logLine`r`n"); $addedLog = $true }
         if ($addedLog) { $ctl.TxtLog.ScrollToEnd() }
 
-        # Refresh Live Network Audit checklist & header badge when ready
+        # Refresh Live Network Audit checklist & header badge when ready (pill-badge cards matching WindowsHero & WinCS2Lab)
         if ($state.AuditDirty -and $state.AuditSnap) {
             $as = $state.AuditSnap
             $ctl.TxtAuditScore.Text = "$($as.Score)%"
             $aCol = if ($as.Score -ge 90) { '#34D399' } elseif ($as.Score -ge 60) { '#38BDF8' } else { '#FBBF24' }
             $ctl.TxtAuditScore.Foreground = $brushConv.ConvertFrom($aCol)
-            $ctl.AuditBox.BorderBrush     = $brushConv.ConvertFrom($aCol)
+            $ctl.AuditArcPath.Stroke      = $brushConv.ConvertFrom($aCol)
+            $pct = [Math]::Max(1.0, [Math]::Min(99.9, [double]$as.Score))
+            $rad = ($pct / 100.0) * 2.0 * [Math]::PI
+            $seg = $ctl.AuditArcPath.Data.Figures[0].Segments[0]
+            $seg.Point      = New-Object Windows.Point((34.0 + 31.0 * [Math]::Sin($rad)), (34.0 - 31.0 * [Math]::Cos($rad)))
+            $seg.IsLargeArc = ($pct -gt 50.0)
             $aLbl = if ($script:UiLang -eq 'es') { & $u 'Auditor\u00EDa de Red' } else { 'Live Network Audit' }
             $ctl.BtnTabAudit.Content      = "$aLbl ($($as.Passed)/$($as.Total) - $($as.Score)%)"
-            $ctl.LstAudit.Items.Clear()
+            $ctl.LblAuditHdr.Text         = if ($script:UiLang -eq 'es') { & $u "Auditor\u00EDa de Red ($($as.Total))" } else { "Network Audit ($($as.Total))" }
+            $todoCnt = [math]::Max(0, $as.Total - $as.Passed)
+            $ctl.TxtAuditSummary.Text     = "$($as.Passed) PASS  |  $todoCnt TODO"
+            if ($todoCnt -eq 0) {
+                $ctl.BadgeAuditSummary.Background  = $brushConv.ConvertFrom('#064E3B')
+                $ctl.BadgeAuditSummary.BorderBrush = $brushConv.ConvertFrom('#10B981')
+                $ctl.TxtAuditSummary.Foreground    = $brushConv.ConvertFrom('#34D399')
+            } else {
+                $ctl.BadgeAuditSummary.Background  = $brushConv.ConvertFrom('#451A03')
+                $ctl.BadgeAuditSummary.BorderBrush = $brushConv.ConvertFrom('#B45309')
+                $ctl.TxtAuditSummary.Foreground    = $brushConv.ConvertFrom('#FBBF24')
+            }
+            $ctl.PnlAudit.Children.Clear()
+            $rowIdx = 0; $rowTotal = $as.Checklist.Count
             foreach ($item in $as.Checklist) {
-                $tag = if ($item.Ok) { '[OK]  ' } else { '[TODO]' }
-                $tb = New-Object Windows.Controls.TextBlock
-                $tb.Text = ("{0} {1,-32} {2}" -f $tag, $item.Category, $item.Detail)
-                $tb.Foreground = $brushConv.ConvertFrom($(if ($item.Ok) { '#34D399' } else { '#FBBF24' }))
-                $tb.Margin = '2,2,2,2'
-                [void]$ctl.LstAudit.Items.Add($tb)
+                $rowIdx++
+                $sev = if ($item.PSObject.Properties['Severity']) { [string]$item.Severity } elseif ($item.Ok) { 'OK' } else { 'TODO' }
+                $rowWrap = New-Object Windows.Controls.Border
+                $rowWrap.Padding = '8,5.5,8,5.5'
+                $rowWrap.BorderBrush = $brushConv.ConvertFrom('#1A1A22')
+                $rowWrap.BorderThickness = if ($rowIdx -lt $rowTotal) { '0,0,0,1' } else { '0' }
+
+                $g = New-Object Windows.Controls.Grid
+                $c0 = New-Object Windows.Controls.ColumnDefinition; $c0.Width = New-Object Windows.GridLength(58)
+                $c1 = New-Object Windows.Controls.ColumnDefinition; $c1.Width = New-Object Windows.GridLength(210)
+                $c2 = New-Object Windows.Controls.ColumnDefinition; $c2.Width = New-Object Windows.GridLength(1, [Windows.GridUnitType]::Star)
+                [void]$g.ColumnDefinitions.Add($c0); [void]$g.ColumnDefinitions.Add($c1); [void]$g.ColumnDefinitions.Add($c2)
+
+                $pill = New-Object Windows.Controls.Border
+                $pill.CornerRadius = '5'; $pill.BorderThickness = '1'; $pill.Width = 46; $pill.Padding = '0,1.5,0,1.5'
+                $pill.HorizontalAlignment = 'Left'; $pill.VerticalAlignment = 'Top'; $pill.Margin = '0,1,0,0'
+                $pillTxt = New-Object Windows.Controls.TextBlock
+                $pillTxt.FontFamily = New-Object Windows.Media.FontFamily('Consolas')
+                $pillTxt.FontSize = 9.5; $pillTxt.FontWeight = 'Bold'; $pillTxt.HorizontalAlignment = 'Center'
+                if ($item.Ok) {
+                    $pill.Background = $brushConv.ConvertFrom('#064E3B'); $pill.BorderBrush = $brushConv.ConvertFrom('#059669')
+                    $pillTxt.Foreground = $brushConv.ConvertFrom('#34D399'); $pillTxt.Text = 'OK'
+                } else {
+                    $pill.Background = $brushConv.ConvertFrom('#451A03'); $pill.BorderBrush = $brushConv.ConvertFrom('#B45309')
+                    $pillTxt.Foreground = $brushConv.ConvertFrom('#FBBF24'); $pillTxt.Text = $(if ($sev -eq 'WARN') { 'WARN' } else { 'TODO' })
+                }
+                $pill.Child = $pillTxt
+                [Windows.Controls.Grid]::SetColumn($pill, 0)
+                [void]$g.Children.Add($pill)
+
+                $titleTb = New-Object Windows.Controls.TextBlock
+                $titleTb.Text = [string]$item.Category
+                $titleTb.FontSize = 11.5; $titleTb.FontWeight = 'SemiBold'; $titleTb.VerticalAlignment = 'Top'
+                $titleTb.Margin = '0,0,10,0'; $titleTb.TextWrapping = 'Wrap'
+                $titleTb.Foreground = $brushConv.ConvertFrom('#F4F4F5')
+                [Windows.Controls.Grid]::SetColumn($titleTb, 1)
+                [void]$g.Children.Add($titleTb)
+
+                $detTb = New-Object Windows.Controls.TextBlock
+                $detTb.Text = [string]$item.Detail
+                $detTb.FontSize = 11; $detTb.TextWrapping = 'Wrap'; $detTb.VerticalAlignment = 'Top'
+                $detTb.Foreground = $brushConv.ConvertFrom($(if ($item.Ok) { '#A1A1AA' } else { '#FDE68A' }))
+                [Windows.Controls.Grid]::SetColumn($detTb, 2)
+                [void]$g.Children.Add($detTb)
+
+                $rowWrap.Child = $g
+                [void]$ctl.PnlAudit.Children.Add($rowWrap)
+            }
+            $isEsBtn = ($script:UiLang -eq 'es')
+            $netAppliedNow = ([bool]$as.IsOptimizedApplied -or $as.Score -ge 100)
+            if ($netAppliedNow) {
+                $ctl.BtnOneClick.Background  = $brushConv.ConvertFrom('#059669')
+                $ctl.BtnOneClick.BorderBrush = $brushConv.ConvertFrom('#34D399')
+                $ctl.BtnOneClick.Foreground  = $brushConv.ConvertFrom('#FFFFFF')
+                $ctl.BtnOneClick.Content     = if ($isEsBtn) { '[OK] Red Optimizada' } else { '[OK] Net Optimized' }
+            } else {
+                $ctl.BtnOneClick.Background  = $brushConv.ConvertFrom('#6366F1')
+                $ctl.BtnOneClick.BorderBrush = $brushConv.ConvertFrom('#818CF8')
+                $ctl.BtnOneClick.Foreground  = $brushConv.ConvertFrom('#FFFFFF')
+                $ctl.BtnOneClick.Content     = if ($isEsBtn) { 'Optimizar Red 1-Clic' } else { '1-Click Net Optimize' }
             }
             $state.AuditDirty = $false
         }
 
         $isEsNow = ($script:UiLang -eq 'es')
         $ctl.BarBusy.Visibility = if ($state.ActionBusy) { 'Visible' } else { 'Collapsed' }
+        if ($state.Running -and $state.Mode -eq 'MONITOR') {
+            $ctl.BtnLiveMon.Background  = $brushConv.ConvertFrom('#064E3B')
+            $ctl.BtnLiveMon.BorderBrush = $brushConv.ConvertFrom('#34D399')
+            $ctl.BtnLiveMon.Foreground  = $brushConv.ConvertFrom('#A7F3D0')
+        } else {
+            $ctl.BtnLiveMon.Background  = $brushConv.ConvertFrom('#18181B')
+            $ctl.BtnLiveMon.BorderBrush = $brushConv.ConvertFrom('#3F3F46')
+            $ctl.BtnLiveMon.Foreground  = $brushConv.ConvertFrom('#F4F4F5')
+        }
         if ($state.Running -or $state.ActionBusy) {
-            $ctl.BtnFullTest.Content = if ($state.Mode -eq 'FULL') { if ($isEsNow) { 'Detener Prueba' } else { 'Stop Test' } } else { if ($isEsNow) { 'Iniciar Prueba' } else { 'Start Full Test' } }
-            $ctl.BtnLiveMon.Content  = if ($state.Mode -eq 'MONITOR') { if ($isEsNow) { 'Detener Monitor' } else { 'Stop Monitor' } } else { if ($isEsNow) { 'Monitor 60Hz Vivo' } else { 'Live 60Hz Monitor' } }
+            $ctl.BtnFullTest.Content = if ($state.Mode -eq 'FULL') { if ($isEsNow) { 'Detener' } else { 'Stop Test' } } else { if ($isEsNow) { 'Iniciar UDP' } else { 'Start UDP Test' } }
+            $ctl.BtnLiveMon.Content  = if ($state.Mode -eq 'MONITOR') { if ($isEsNow) { 'Detener' } else { 'Stop' } } else { if ($isEsNow) { 'Vivo 60Hz' } else { 'Live 60Hz' } }
             $ctl.BtnOneClick.IsEnabled  = $false
             $ctl.BtnCustomize.IsEnabled = $false
             $ctl.BtnRevert.IsEnabled    = $false
             $ctl.BtnRescanAudit.IsEnabled = $false
         } else {
-            $ctl.BtnFullTest.Content = if ($isEsNow) { 'Iniciar Prueba' } else { 'Start Full Test' }
-            $ctl.BtnLiveMon.Content  = if ($isEsNow) { 'Monitor 60Hz Vivo' } else { 'Live 60Hz Monitor' }
+            $ctl.BtnFullTest.Content = if ($isEsNow) { 'Iniciar UDP' } else { 'Start UDP Test' }
+            $ctl.BtnLiveMon.Content  = if ($isEsNow) { 'Vivo 60Hz' } else { 'Live 60Hz' }
             $ctl.BtnOneClick.IsEnabled  = $true
             $ctl.BtnCustomize.IsEnabled = $true
             $ctl.BtnRevert.IsEnabled    = $true
@@ -2935,15 +3829,74 @@ function Start-WinJitterLabGui {
     & $applyUiLanguage $script:UiLang $false
 
     if ($TestGuiLoad) {
-        Write-Host "WPF v4.3 Full Init (Obsidian/Zinc UI + Pure Network-Only Optimizer + Live 9-Point Network Auditor + 60Hz Interpolated Waveform + EN/ES i18n): PASS!"
+        $missingMain = @($ctl.Keys | Where-Object { $null -eq $ctl[$_] })
+        if ($missingMain.Count -gt 0) {
+            $win.Close()
+            throw "Missing WPF Main controls: $($missingMain -join ', ')"
+        }
+        $cReaderT = New-Object System.Xml.XmlNodeReader ([xml](ConvertTo-WjlThemeXaml -Xaml $script:CustomizeXaml -IsLight $isLight))
+        $cDlgT    = [Windows.Markup.XamlReader]::Load($cReaderT)
+        $cNames   = @('ModTitle','ModSub','OptNicBuffers','OptNicOffloads','OptNicPowerIrq','OptNdisBindings','OptTcpBbr2Pacing','OptUdpAfdMmcss','OptCloudflareDns','OptLockLink1Gbps','OptDscpQosCake','SubDscpQosCake','BtnSelectAll','BtnKeepDns','BtnSaveCustomize','LblDebloatCredit','BtnOpenWin11Debloat')
+        $missingC = @($cNames | Where-Object { $null -eq $cDlgT.FindName($_) })
+        $cDlgT.Close()
         $win.Close()
+        if ($missingC.Count -gt 0) { throw "Missing WPF Customize controls: $($missingC -join ', ')" }
+        $thLabel = if ($isLight) { 'Light' } else { 'Dark' }
+        Write-Host "WPF v4.7 Full Init ($thLabel Theme | $($ctl.Count) Main + $($cNames.Count) Customize controls | Wi-Fi + RSS + TCP Hygiene + Opt-In DSCP EF46): PASS!"
         return
     }
 
-    try { if (Test-IsAdmin) { $initNic = Get-ActiveEthernetAdapter; if ($initNic -and -not (Test-Path $script:BackupPath)) { $null = Save-BaselineOnce -NicName $initNic.Name } } } catch {}
+    try { if (Test-IsAdmin) { $initNic = Get-AnyPhysicalEthernetAdapter; if ($initNic -and -not (Test-Path $script:BackupPath)) { $null = Save-BaselineOnce -NicName $initNic.Name } } } catch {}
     $null = & $startBgTask $scanServersBlock @($state)
     & $triggerAudit
     $timer.Start()
+    if ($CapturePng) {
+        $script:wjlCapTicks = 0
+        $script:wjlMonStarted = $false
+        $capTimer = New-Object Windows.Threading.DispatcherTimer
+        $capTimer.Interval = [TimeSpan]::FromMilliseconds(500)
+        $capTimer.Add_Tick({
+            $script:wjlCapTicks++
+            if ($state.ServersReady -and -not $script:wjlMonStarted) {
+                $script:wjlMonStarted = $true
+                $state.ActiveWorker = & $startBgTask $liveMonBlock @($state)
+                return
+            }
+            $ready = ($state.ServersReady -and $null -ne $state.AuditSnap -and $state.PingHistory.Count -ge 16) -or ($script:wjlCapTicks -ge 44)
+            if (-not $ready) { return }
+            $capTimer.Stop()
+            try {
+                $state.Cancel = $true
+                # Privacy mask for public screenshots ONLY (never leaks real home public IP)
+                $state.PublicIp = '198.51.100.42'
+                $state.Isp = 'Fiber 1 Gbps (Amsterdam, NL)'
+                $ctl.TxtPublicIp.Text = $state.PublicIp; $ctl.TxtIsp.Text = $state.Isp
+                $state.MapDirty = $true
+                $win.UpdateLayout()
+                Start-Sleep -Milliseconds 350
+                $dir = Split-Path -Path $CapturePng -Parent
+                if ($dir -and -not (Test-Path $dir)) { New-Item -Path $dir -ItemType Directory -Force | Out-Null }
+                $root = $win.Content
+                $dpi = 144.0; $scale = $dpi / 96.0
+                $wPx = [int][Math]::Ceiling($root.ActualWidth * $scale)
+                $hPx = [int][Math]::Ceiling($root.ActualHeight * $scale)
+                $rtb = New-Object Windows.Media.Imaging.RenderTargetBitmap($wPx, $hPx, $dpi, $dpi, [Windows.Media.PixelFormats]::Pbgra32)
+                $dv  = New-Object Windows.Media.DrawingVisual
+                $dc  = $dv.RenderOpen()
+                $dc.DrawRectangle($win.Background, $null, (New-Object Windows.Rect(0, 0, $root.ActualWidth, $root.ActualHeight)))
+                $dc.DrawRectangle((New-Object Windows.Media.VisualBrush($root)), $null, (New-Object Windows.Rect(0, 0, $root.ActualWidth, $root.ActualHeight)))
+                $dc.Close()
+                $rtb.Render($dv)
+                $enc = New-Object Windows.Media.Imaging.PngBitmapEncoder
+                $enc.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($rtb))
+                $fs = [System.IO.File]::Create($CapturePng)
+                try { $enc.Save($fs) } finally { $fs.Close() }
+                Write-Host "Captured lossless PNG: $CapturePng (${wPx}x${hPx})"
+            } catch { Write-Host "Capture error: $($_.Exception.Message)" }
+            $win.Close()
+        })
+        $capTimer.Start()
+    }
     $null = $win.ShowDialog()
 }
 
@@ -2952,9 +3905,26 @@ function Start-WinJitterLabGui {
 #region --- Engine Self-Test & CLI Entrypoint ---
 
 if ($TestEngine) {
-    Write-Host "=== Testing WinJitterLab v4.3 Native C# Engine + Haversine Geo + Quality Ratings ==="
+    Write-Host "=== Testing WinJitterLab v4.7 Native C# One-Way UDP/123 Engine + SpeedEngine + Quality Ratings ==="
     $km = [Math]::Round((Get-HaversineKm 52.37 4.90 50.11 8.68), 0)
     Write-Host "  Geo Haversine Check (AMS -> FRA): $km km (fiber floor ~$([Math]::Round(($km*2)/200,1)) ms)"
+    $udp = New-Object WjlUdpOneWayProbe('162.159.200.1', 600, 27017)
+    $rtts = New-Object System.Collections.Generic.List[double]
+    $ups  = New-Object System.Collections.Generic.List[double]
+    $dns  = New-Object System.Collections.Generic.List[double]
+    1..3 | ForEach-Object { $null = $udp.ProbeOnce(); Start-Sleep -Milliseconds 20 }
+    for ($i = 0; $i -lt 30; $i++) {
+        $s = $udp.ProbeOnce()
+        if ($s.Success) { $rtts.Add($s.RttMs); $ups.Add($s.UpRawMs); $dns.Add($s.DnRawMs) }
+        Start-Sleep -Milliseconds 30
+    }
+    $udp.Dispose()
+    $uOw = [WjlUdpOneWayProbe]::ComputeOneWay($ups.ToArray())
+    $dOw = [WjlUdpOneWayProbe]::ComputeOneWay($dns.ToArray())
+    $rSorted = $rtts.ToArray() | Sort-Object
+    $rMed = if ($rSorted.Count -gt 0) { $rSorted[[int]($rSorted.Count/2)] } else { 0.0 }
+    Write-Host ("  One-Way UDP/123 (162.159.200.1): {0}/30 | Pure RTT Med: {1:F2}ms | UP: {2:F3}ms jit ({3:F2}ms P95 spread) | DN: {4:F3}ms jit ({5:F2}ms P95 spread)" -f `
+        $rtts.Count, $rMed, $uOw.AvgJit, $uOw.SpreadP95, $dOw.AvgJit, $dOw.SpreadP95)
     $eng = New-Object WjlSpeedEngine
     $eng.StartDownload(6); Start-Sleep -Seconds 3; $dlB = $eng.TotalBytes; $eng.Stop()
     $dlMbps = [Math]::Round(($dlB * 8.0) / 3000000.0, 1)
@@ -2963,7 +3933,7 @@ if ($TestEngine) {
     $ulMbps = [Math]::Round(($ulB * 8.0) / 3000000.0, 1)
     Write-Host "  Upload   (4 async streams, 3s): $ulMbps Mbps"
     $eng.Dispose()
-    $res = Compute-CloudflareAimAndGrade -UnloadedMed 5.3 -UnloadedJit 0.6 -LossPct 0 -DlMbps $dlMbps -DlBloatMed 0.5 -DlBloatP95 3.5 -UlMbps $ulMbps -UlBloatMed 8.8 -UlBloatP95 15.7
+    $res = Compute-CloudflareAimAndGrade -UnloadedMed $rMed -UnloadedJit ([Math]::Max($uOw.AvgJit,$dOw.AvgJit)) -LossPct 0 -DlMbps $dlMbps -DlBloatMed 0.5 -DlBloatP95 3.5 -UlMbps $ulMbps -UlBloatMed 8.8 -UlBloatP95 15.7
     Write-Host "  Grade: $($res.Grade) | CS2 Gaming: $($res.AimGaming) | Streaming: $($res.AimStream) | RTC: $($res.AimRtc)"
     return
 }
