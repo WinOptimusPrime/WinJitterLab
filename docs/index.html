@@ -3,29 +3,133 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>WinJitterLab — CS2 &amp; FACEIT Bufferbloat Telemetry, Ping Plots &amp; Network-Only Optimizer</title>
-  <meta name="description" content="Open-source, single-file Windows 10/11 60Hz live ping &amp; jitter telemetry dashboard, auto-zoom FACEIT/Valve CS2 route map, 9-point network auditor, and strictly network-only optimizer." />
+  <title>WinJitterLab — Standalone Network-Only Optimizer &amp; One-Way UDP/123 Jitter Lab</title>
+  <meta name="description" content="Single-file open-source Windows 10/11 network-only optimizer &amp; 60Hz One-Way UDP/123 Upload/Download jitter telemetry dashboard with auto-zoom FACEIT/Valve CS2 route map and zero false-positive packet loss." />
+  <link rel="canonical" href="https://winoptimusprime.github.io/WinJitterLab/" />
+  <meta name="theme-color" content="#09090B" id="metaThemeColor" />
+
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="WinJitterLab" />
+  <meta property="og:url" content="https://winoptimusprime.github.io/WinJitterLab/" />
+  <meta property="og:title" content="WinJitterLab — One-Way UDP/123 Jitter Lab &amp; Network-Only Optimizer" />
+  <meta property="og:description" content="Measure true one-way UDP/123 Upload &amp; Download jitter without false packet loss on Valve Germany or FACEIT. Strictly network-only Windows 10/11 tweaks, 100% reversible." />
+  <meta property="og:image" content="https://winoptimusprime.github.io/WinJitterLab/assets/winjitterlab-dark.png" />
+
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="WinJitterLab — One-Way UDP/123 Jitter Lab &amp; Network-Only Optimizer" />
+  <meta name="twitter:description" content="Standalone 60Hz One-Way UDP/123 Upload/Download jitter lab &amp; strictly network-only optimizer for CS2 &amp; FACEIT. Zero OS/GPU edits, 100% reversible." />
+  <meta name="twitter:image" content="https://winoptimusprime.github.io/WinJitterLab/assets/winjitterlab-dark.png" />
+
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%2338BDF8'/%3E%3Cstop offset='100%25' stop-color='%236366F1'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='8' fill='%230B0F17' stroke='url(%23g)' stroke-width='2'/%3E%3Ctext x='16' y='21' text-anchor='middle' fill='%23F4F4F5' font-family='monospace' font-size='12' font-weight='900'%3EWJ%3C/text%3E%3C/svg%3E" />
+
+  <script>
+    (function () {
+      var saved = null;
+      try { saved = localStorage.getItem('wop-theme'); } catch (e) {}
+      var sysLight = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches;
+      var theme = (saved === 'light' || saved === 'dark') ? saved : (sysLight ? 'light' : 'dark');
+      document.documentElement.dataset.theme = theme;
+      var meta = document.getElementById('metaThemeColor');
+      if (meta) meta.setAttribute('content', theme === 'light' ? '#F8FAFC' : '#09090B');
+    })();
+  </script>
+
   <style>
     :root {
+      color-scheme: dark;
       --bg: #09090B;
-      --surface: #111114;
-      --surface-2: #18181B;
-      --surface-hover: #1E1E24;
-      --border: rgba(255, 255, 255, 0.08);
-      --border-strong: rgba(255, 255, 255, 0.15);
+      --nav-bg: rgba(9, 9, 11, 0.82);
+      --surface: #111116;
+      --surface-2: #18181F;
+      --surface-hover: #20202A;
+      --well: #0A0A0E;
+      --border: rgba(255, 255, 255, 0.09);
+      --border-strong: rgba(255, 255, 255, 0.16);
       --text: #F4F4F5;
       --text-2: #A1A1AA;
       --text-3: #71717A;
       --accent: #6366F1;
+      --accent-hover: #4F46E5;
       --accent-soft: #818CF8;
-      --cyan: #38BDF8;
+      --accent-bg: rgba(99, 102, 241, 0.14);
+      --accent-border: rgba(99, 102, 241, 0.35);
       --emerald: #10B981;
       --emerald-soft: #34D399;
-      --orange: #FB923C;
-      --amber: #FBBF24;
-      --rose: #F43F5E;
+      --emerald-bg: rgba(16, 185, 129, 0.12);
+      --emerald-border: rgba(16, 185, 129, 0.34);
+      --cyan: #38BDF8;
+      --shadow-lg: 0 28px 72px rgba(0, 0, 0, 0.58);
+      --shadow-sm: 0 10px 30px rgba(0, 0, 0, 0.35);
+      --h1-grad: linear-gradient(180deg, #FFFFFF 36%, #A1A1AA 100%);
+      --grid-dot: rgba(255, 255, 255, 0.055);
+      --glow-1: rgba(56, 189, 248, 0.16);
+      --glow-2: rgba(99, 102, 241, 0.12);
       --mono: ui-monospace, 'Cascadia Code', 'JetBrains Mono', SFMono-Regular, Menlo, Consolas, monospace;
       --sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+    }
+
+    @media (prefers-color-scheme: light) {
+      :root:not([data-theme="dark"]) {
+        color-scheme: light;
+        --bg: #F8FAFC;
+        --nav-bg: rgba(248, 250, 252, 0.84);
+        --surface: #FFFFFF;
+        --surface-2: #F1F5F9;
+        --surface-hover: #E2E8F0;
+        --well: #EEF2F6;
+        --border: rgba(15, 23, 42, 0.10);
+        --border-strong: rgba(15, 23, 42, 0.18);
+        --text: #0F172A;
+        --text-2: #475569;
+        --text-3: #64748B;
+        --accent: #4F46E5;
+        --accent-hover: #4338CA;
+        --accent-soft: #4F46E5;
+        --accent-bg: rgba(79, 70, 229, 0.09);
+        --accent-border: rgba(79, 70, 229, 0.28);
+        --emerald: #059669;
+        --emerald-soft: #047857;
+        --emerald-bg: rgba(5, 150, 105, 0.10);
+        --emerald-border: rgba(5, 150, 105, 0.30);
+        --cyan: #0284C7;
+        --shadow-lg: 0 24px 60px rgba(15, 23, 42, 0.12);
+        --shadow-sm: 0 8px 24px rgba(15, 23, 42, 0.06);
+        --h1-grad: linear-gradient(180deg, #0F172A 40%, #334155 100%);
+        --grid-dot: rgba(15, 23, 42, 0.06);
+        --glow-1: rgba(2, 132, 199, 0.10);
+        --glow-2: rgba(79, 70, 229, 0.08);
+      }
+    }
+
+    :root[data-theme="light"] {
+      color-scheme: light;
+      --bg: #F8FAFC;
+      --nav-bg: rgba(248, 250, 252, 0.84);
+      --surface: #FFFFFF;
+      --surface-2: #F1F5F9;
+      --surface-hover: #E2E8F0;
+      --well: #EEF2F6;
+      --border: rgba(15, 23, 42, 0.10);
+      --border-strong: rgba(15, 23, 42, 0.18);
+      --text: #0F172A;
+      --text-2: #475569;
+      --text-3: #64748B;
+      --accent: #4F46E5;
+      --accent-hover: #4338CA;
+      --accent-soft: #4F46E5;
+      --accent-bg: rgba(79, 70, 229, 0.09);
+      --accent-border: rgba(79, 70, 229, 0.28);
+      --emerald: #059669;
+      --emerald-soft: #047857;
+      --emerald-bg: rgba(5, 150, 105, 0.10);
+      --emerald-border: rgba(5, 150, 105, 0.30);
+      --cyan: #0284C7;
+      --shadow-lg: 0 24px 60px rgba(15, 23, 42, 0.12);
+      --shadow-sm: 0 8px 24px rgba(15, 23, 42, 0.06);
+      --h1-grad: linear-gradient(180deg, #0F172A 40%, #334155 100%);
+      --grid-dot: rgba(15, 23, 42, 0.06);
+      --glow-1: rgba(2, 132, 199, 0.10);
+      --glow-2: rgba(79, 70, 229, 0.08);
     }
 
     * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -37,266 +141,238 @@
       line-height: 1.6;
       -webkit-font-smoothing: antialiased;
       overflow-x: hidden;
+      transition: background-color 0.2s ease, color 0.2s ease;
     }
 
     .ambient {
       position: fixed; inset: 0; pointer-events: none; z-index: 0;
       background:
-        radial-gradient(ellipse 65% 42% at 50% -10%, rgba(56, 189, 248, 0.15), transparent 65%),
-        radial-gradient(ellipse 42% 32% at 80% 10%, rgba(99, 102, 241, 0.13), transparent 60%);
+        radial-gradient(ellipse 68% 42% at 50% -10%, var(--glow-1), transparent 65%),
+        radial-gradient(ellipse 46% 32% at 84% 10%, var(--glow-2), transparent 62%);
     }
     .grid-bg {
       position: fixed; inset: 0; pointer-events: none; z-index: 0;
-      background-image: linear-gradient(rgba(255,255,255,0.022) 1px, transparent 1px),
-                        linear-gradient(90deg, rgba(255,255,255,0.022) 1px, transparent 1px);
-      background-size: 64px 64px;
-      mask-image: radial-gradient(ellipse 80% 60% at 50% 0%, #000 30%, transparent 100%);
+      background-image: radial-gradient(var(--grid-dot) 1px, transparent 1px);
+      background-size: 28px 28px;
+      mask-image: radial-gradient(ellipse 84% 58% at 50% 0%, #000 32%, transparent 100%);
     }
 
-    a { color: var(--cyan); text-decoration: none; }
-    a:hover { color: #BAE6FD; }
-    .wrap { position: relative; z-index: 1; max-width: 1120px; margin: 0 auto; padding: 0 24px; }
+    a { color: var(--accent-soft); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .wrap { position: relative; z-index: 1; max-width: 1140px; margin: 0 auto; padding: 0 24px; }
 
     /* Nav */
     nav {
-      position: sticky; top: 0; z-index: 40;
-      background: rgba(9, 9, 11, 0.8);
+      position: sticky; top: 0; z-index: 50;
+      background: var(--nav-bg);
       backdrop-filter: blur(14px);
       border-bottom: 1px solid var(--border);
     }
-    .nav-inner { height: 60px; display: flex; align-items: center; justify-content: space-between; gap: 16px; }
-    .logo { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 1.05rem; letter-spacing: -0.02em; color: var(--text); }
+    .nav-inner { height: 62px; display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+    .logo {
+      display: flex; align-items: center; gap: 10px;
+      font-weight: 800; font-size: 1.04rem; letter-spacing: -0.025em; color: var(--text); text-decoration: none !important;
+    }
     .logo-mark {
-      width: 26px; height: 26px; border-radius: 7px;
+      width: 28px; height: 28px; border-radius: 7px;
       background: linear-gradient(135deg, #38BDF8, #6366F1);
-      display: grid; place-items: center; font-family: var(--mono); font-size: 0.7rem;
-      font-weight: 900; color: #09090B;
+      display: grid; place-items: center; font-family: var(--mono);
+      font-size: 0.7rem; font-weight: 900; color: #FFFFFF;
     }
     .ver-pill {
-      font-family: var(--mono); font-size: 0.7rem; font-weight: 600;
-      color: var(--accent-soft); background: rgba(99, 102, 241, 0.12);
-      border: 1px solid rgba(99, 102, 241, 0.28); padding: 2px 8px; border-radius: 999px;
+      font-family: var(--mono); font-size: 0.7rem; font-weight: 700;
+      color: var(--cyan); background: rgba(56, 189, 248, 0.12);
+      border: 1px solid rgba(56, 189, 248, 0.34); padding: 2px 8px; border-radius: 999px;
     }
-    .nav-links { display: flex; align-items: center; gap: 22px; font-size: 0.88rem; }
-    .nav-links a { color: var(--text-2); font-weight: 500; transition: color 0.15s; }
+    .nav-right { display: flex; align-items: center; gap: 14px; }
+    .nav-links { display: flex; align-items: center; gap: 18px; font-size: 0.86rem; }
+    .nav-links a { color: var(--text-2); font-weight: 500; text-decoration: none; transition: color 0.15s; }
     .nav-links a:hover { color: var(--text); }
-    .gh-btn {
-      display: inline-flex; align-items: center; gap: 7px;
-      background: var(--surface-2); border: 1px solid var(--border-strong);
-      color: var(--text) !important; padding: 6px 12px; border-radius: 8px;
-      font-size: 0.82rem; font-weight: 600; transition: background 0.15s, border-color 0.15s;
-    }
-    .gh-btn:hover { background: var(--surface-hover); border-color: rgba(255,255,255,0.28); }
-    .star-count { font-family: var(--mono); font-size: 0.76rem; color: var(--text-2); padding-left: 7px; border-left: 1px solid var(--border); }
-    .lang-switch {
+
+    .pill-switch {
       display: inline-flex; align-items: center;
       background: var(--surface-2); border: 1px solid var(--border-strong);
       border-radius: 8px; padding: 2px; gap: 2px;
     }
-    .lang-btn {
+    .pill-btn {
+      display: inline-flex; align-items: center; gap: 4px;
       background: transparent; border: none; color: var(--text-3);
-      font-family: var(--mono); font-size: 0.73rem; font-weight: 700;
+      font-family: var(--mono); font-size: 0.71rem; font-weight: 700;
       padding: 4px 8px; border-radius: 6px; cursor: pointer; transition: all 0.15s;
     }
-    .lang-btn:hover { color: var(--text); }
-    .lang-btn.active { background: var(--accent); color: #FFFFFF; }
+    .pill-btn:hover { color: var(--text); }
+    .pill-btn.active { background: var(--accent); color: #FFFFFF; }
+
+    .gh-btn {
+      display: inline-flex; align-items: center; gap: 7px;
+      background: var(--surface-2); border: 1px solid var(--border-strong);
+      color: var(--text) !important; padding: 6px 11px; border-radius: 8px;
+      font-size: 0.81rem; font-weight: 600; text-decoration: none !important; transition: background 0.15s;
+    }
+    .gh-btn:hover { background: var(--surface-hover); }
+    .star-count { font-family: var(--mono); font-size: 0.74rem; color: var(--cyan); padding-left: 7px; border-left: 1px solid var(--border); }
 
     /* Hero */
-    .hero { padding: 72px 0 38px; text-align: center; }
+    .hero { padding: 64px 0 36px; text-align: center; }
     .eyebrow {
       display: inline-flex; align-items: center; gap: 8px;
-      font-family: var(--mono); font-size: 0.76rem; font-weight: 600; color: var(--text-2);
+      font-family: var(--mono); font-size: 0.74rem; font-weight: 600; color: var(--text-2);
       background: var(--surface); border: 1px solid var(--border);
-      padding: 5px 13px; border-radius: 999px; margin-bottom: 22px;
+      padding: 5px 14px; border-radius: 999px; margin-bottom: 20px; box-shadow: var(--shadow-sm);
     }
-    .eyebrow-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--cyan); box-shadow: 0 0 10px var(--cyan); }
+    .eyebrow-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--cyan); }
     h1 {
-      font-size: clamp(2.15rem, 4.8vw, 3.65rem); font-weight: 800; line-height: 1.09;
-      letter-spacing: -0.04em; max-width: 860px; margin: 0 auto 18px;
-      background: linear-gradient(180deg, #FFFFFF 35%, #A1A1AA 100%);
-      -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+      font-size: clamp(2.15rem, 4.6vw, 3.55rem); font-weight: 800; line-height: 1.09;
+      letter-spacing: -0.04em; max-width: 900px; margin: 0 auto 16px;
+      background: var(--h1-grad); -webkit-background-clip: text; -webkit-text-fill-color: transparent;
     }
-    .hero-sub { font-size: 1.06rem; color: var(--text-2); max-width: 680px; margin: 0 auto 34px; letter-spacing: -0.01em; }
+    .hero-sub { font-size: 1.05rem; color: var(--text-2); max-width: 720px; margin: 0 auto 28px; }
 
-    /* Terminal IRM Box */
+    /* Command Deck */
     .cmd-shell {
-      max-width: 830px; margin: 0 auto;
+      max-width: 880px; margin: 0 auto;
       background: var(--surface); border: 1px solid var(--border-strong);
-      border-radius: 14px; overflow: hidden; text-align: left;
-      box-shadow: 0 24px 64px rgba(0,0,0,0.55), 0 0 0 1px rgba(56,189,248,0.14);
+      border-radius: 14px; overflow: hidden; text-align: left; box-shadow: var(--shadow-lg);
     }
     .cmd-bar {
-      display: flex; align-items: center; justify-content: space-between;
-      padding: 10px 16px; background: rgba(255,255,255,0.02);
-      border-bottom: 1px solid var(--border); font-size: 0.76rem; color: var(--text-3); font-family: var(--mono);
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 10px 16px; background: var(--surface-2);
+      border-bottom: 1px solid var(--border); font-size: 0.75rem; color: var(--text-3); font-family: var(--mono);
     }
-    .dots { display: flex; gap: 6px; align-items: center; }
-    .dot { width: 10px; height: 10px; border-radius: 50%; background: #27272A; }
-    .cmd-body { display: flex; align-items: center; gap: 12px; padding: 14px 16px; background: #0A0A0D; }
-    .cmd-prompt { font-family: var(--mono); color: var(--cyan); font-weight: 700; user-select: none; }
-    .cmd-text { font-family: var(--mono); font-size: 0.88rem; color: var(--text); overflow-x: auto; white-space: nowrap; flex: 1; scrollbar-width: none; }
+    .dots { display: flex; gap: 6px; }
+    .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--border-strong); }
+    .cmd-body { display: flex; align-items: center; gap: 12px; padding: 14px 16px; background: var(--well); }
+    .cmd-prompt { font-family: var(--mono); color: var(--cyan); font-weight: 800; user-select: none; }
+    .cmd-text {
+      font-family: var(--mono); font-size: 0.83rem; color: var(--text);
+      overflow-x: auto; white-space: nowrap; flex: 1; scrollbar-width: none;
+    }
     .cmd-text::-webkit-scrollbar { display: none; }
     .copy-btn {
-      background: var(--accent); color: #FFF; border: 1px solid var(--accent-soft);
-      border-radius: 8px; padding: 9px 16px; font-size: 0.84rem; font-weight: 600;
+      background: var(--accent); color: #FFFFFF; border: none;
+      border-radius: 8px; padding: 9px 16px; font-size: 0.83rem; font-weight: 600;
       cursor: pointer; white-space: nowrap; transition: background 0.15s, transform 0.1s;
     }
-    .copy-btn:hover { background: #4F46E5; }
+    .copy-btn:hover { background: var(--accent-hover); }
     .copy-btn:active { transform: scale(0.97); }
-    .copy-btn.copied { background: #059669; border-color: var(--emerald-soft); }
+    .copy-btn.copied { background: var(--emerald); }
     .cmd-foot {
-      display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px;
-      padding: 10px 16px; border-top: 1px solid var(--border); font-size: 0.8rem; color: var(--text-3);
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px;
+      padding: 10px 16px; border-top: 1px solid var(--border); font-size: 0.79rem; color: var(--text-3);
     }
     .cmd-foot kbd {
-      font-family: var(--mono); font-size: 0.74rem; color: var(--text);
+      font-family: var(--mono); font-size: 0.73rem; color: var(--text);
       background: var(--surface-2); border: 1px solid var(--border-strong); border-radius: 5px; padding: 1px 6px;
     }
 
     /* Trust Metrics */
-    .metrics { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; max-width: 830px; margin: 22px auto 0; }
-    .metric { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; text-align: center; }
-    .metric strong { display: block; font-size: 1.05rem; font-weight: 700; color: var(--text); font-family: var(--mono); }
-    .metric span { font-size: 0.76rem; color: var(--text-3); }
+    .metrics { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; max-width: 880px; margin: 18px auto 0; }
+    .metric { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; text-align: center; box-shadow: var(--shadow-sm); }
+    .metric strong { display: block; font-size: 1rem; font-weight: 700; color: var(--text); font-family: var(--mono); }
+    .metric span { font-size: 0.75rem; color: var(--text-3); }
 
-    /* Live Interactive Dashboard Preview */
-    .preview-wrap { margin: 50px auto 16px; position: relative; }
-    .preview-glow {
-      position: absolute; inset: -16px 6% auto 6%; height: 150px;
-      background: radial-gradient(ellipse at center, rgba(56,189,248,0.20), transparent 72%);
-      filter: blur(36px); pointer-events: none; z-index: 0;
+    /* Real Lossless Screenshot Showcase */
+    .showcase { margin: 46px auto 12px; max-width: 1060px; }
+    .shot-frame {
+      background: var(--surface); border: 1px solid var(--border-strong);
+      border-radius: 16px; overflow: hidden; box-shadow: var(--shadow-lg);
     }
-    .app-frame {
-      position: relative; z-index: 1; background: #09090B;
-      border: 1px solid var(--border-strong); border-radius: 16px;
-      overflow: hidden; box-shadow: 0 32px 80px rgba(0,0,0,0.65); text-align: left;
+    .shot-img { width: 100%; height: auto; display: block; }
+    .shot-light { display: none; }
+    @media (prefers-color-scheme: light) {
+      :root:not([data-theme="dark"]) .shot-dark { display: none; }
+      :root:not([data-theme="dark"]) .shot-light { display: block; }
     }
-    .app-titlebar {
-      display: flex; align-items: center; justify-content: space-between;
-      padding: 10px 16px; background: #111114; border-bottom: 1px solid var(--border);
-      font-size: 0.76rem; color: var(--text-2); font-family: var(--mono);
+    :root[data-theme="light"] .shot-dark { display: none; }
+    :root[data-theme="light"] .shot-light { display: block; }
+
+    .shot-caption {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 12px 18px; border-top: 1px solid var(--border);
+      background: var(--surface-2); font-size: 0.8rem; color: var(--text-2);
     }
-    .app-body { padding: 16px; display: grid; gap: 11px; }
-    .mock-head {
-      display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;
-      background: #111114; border: 1px solid var(--border); border-radius: 10px; padding: 12px 15px;
+    .shot-caption code { font-family: var(--mono); font-size: 0.75rem; color: var(--cyan); }
+
+    /* Sections */
+    section { padding: 60px 0; }
+    .sec-eyebrow {
+      font-family: var(--mono); font-size: 0.74rem; font-weight: 700; color: var(--cyan);
+      letter-spacing: 0.08em; text-transform: uppercase; margin-bottom: 8px;
     }
-    .badges-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-    .badge-box {
-      background: #0A0A0D; border: 1px solid var(--border-strong); border-radius: 8px;
-      padding: 5px 11px; text-align: center;
-    }
-    .badge-box small { display: block; font-size: 0.58rem; color: var(--text-3); font-weight: 700; letter-spacing: 0.06em; }
-    .badge-box b { font-size: 0.92rem; font-family: var(--mono); color: var(--emerald-soft); }
-    .badge-box.grade { border: 1.5px solid var(--emerald); padding: 4px 14px; }
-    .badge-box.grade b { font-size: 1.35rem; }
+    h2 { font-size: clamp(1.55rem, 3vw, 2.15rem); font-weight: 800; letter-spacing: -0.03em; margin-bottom: 10px; }
+    .sec-desc { color: var(--text-2); max-width: 720px; margin-bottom: 28px; font-size: 0.97rem; }
 
-    .mock-cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
-    .mock-card { background: #111114; border: 1px solid var(--border); border-radius: 10px; padding: 11px 13px; }
-    .mock-card small { display: block; font-size: 0.63rem; font-weight: 700; color: var(--text-3); letter-spacing: 0.05em; }
-    .mock-card .big { font-size: 1.45rem; font-weight: 800; font-family: var(--mono); margin: 2px 0; }
-    .mock-card span { display: block; font-size: 0.72rem; color: var(--text-2); font-family: var(--mono); }
-
-    .mock-main { display: grid; grid-template-columns: 1.55fr 1fr; gap: 10px; }
-    .mock-panel { background: #111114; border: 1px solid var(--border); border-radius: 10px; padding: 12px; }
-    .panel-hdr { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; font-size: 0.68rem; font-weight: 700; color: var(--text-3); font-family: var(--mono); }
-    .wave-well { background: #0A0A0D; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; height: 158px; position: relative; }
-    #liveWaveCanvas { width: 100%; height: 100%; display: block; }
-
-    .map-well { background: #0A0A0D; border: 1px solid var(--border); border-radius: 8px; padding: 8px; height: 158px; position: relative; overflow: hidden; }
-    .srv-mini { margin-top: 8px; display: grid; gap: 4px; font-family: var(--mono); font-size: 0.74rem; }
-    .srv-row { display: flex; justify-content: space-between; padding: 5px 8px; border-radius: 6px; background: #0A0A0D; border: 1px solid var(--border); }
-    .srv-row.active { background: #1E1B4B; border-color: var(--accent); color: #FFF; }
-
-    /* Sections & Real-World Ping Plots */
-    section { padding: 62px 0; }
-    .sec-eyebrow { font-family: var(--mono); font-size: 0.74rem; font-weight: 700; color: var(--cyan); letter-spacing: 0.08em; text-transform: uppercase; margin-bottom: 8px; }
-    h2 { font-size: clamp(1.55rem, 3vw, 2.2rem); font-weight: 800; letter-spacing: -0.03em; margin-bottom: 10px; }
-    .sec-desc { color: var(--text-2); max-width: 680px; margin-bottom: 30px; font-size: 0.97rem; }
-
-    .plots-grid { display: grid; grid-template-columns: repeat(12, 1fr); gap: 16px; }
-    .plot-card {
+    /* Feature Bento */
+    .bento { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+    .card {
       background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
-      padding: 22px; display: flex; flex-direction: column; gap: 14px;
+      padding: 22px; box-shadow: var(--shadow-sm); display: flex; flex-direction: column; gap: 8px;
     }
-    .plot-card h3 { font-size: 1.05rem; font-weight: 700; }
-    .plot-sub { font-size: 0.84rem; color: var(--text-2); margin-top: -8px; }
-    .span-7 { grid-column: span 7; }
-    .span-5 { grid-column: span 5; }
-    .span-6 { grid-column: span 6; }
-    .span-12 { grid-column: span 12; }
+    .card-tag {
+      display: inline-block; width: fit-content;
+      font-family: var(--mono); font-size: 0.69rem; font-weight: 700;
+      color: var(--accent-soft); background: var(--accent-bg); border: 1px solid var(--accent-border);
+      padding: 2px 8px; border-radius: 999px;
+    }
+    .card h3 { font-size: 1.03rem; font-weight: 700; }
+    .card p { font-size: 0.88rem; color: var(--text-2); }
 
-    /* Visual Before/After Bar Plot */
-    .bar-group { display: grid; gap: 14px; }
-    .bar-item-head { display: flex; justify-content: space-between; font-size: 0.82rem; margin-bottom: 5px; }
-    .bar-item-head strong { color: var(--text); }
-    .bar-item-head span { font-family: var(--mono); color: var(--emerald-soft); font-weight: 700; }
-    .bar-track { height: 10px; background: #0A0A0D; border: 1px solid var(--border); border-radius: 999px; overflow: hidden; margin-bottom: 4px; }
-    .bar-fill { height: 100%; border-radius: 999px; }
-    .bar-before { background: linear-gradient(90deg, #F43F5E, #FB923C); opacity: 0.85; }
-    .bar-after  { background: linear-gradient(90deg, #059669, #34D399); }
-    .bar-legend { display: flex; gap: 16px; font-size: 0.76rem; color: var(--text-2); font-family: var(--mono); }
-    .sw { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: middle; }
-
-    /* Whisker Plot Card */
-    .whisker-box { background: #0A0A0D; border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
-    .w-row { display: grid; grid-template-columns: 88px 1fr 122px; align-items: center; gap: 12px; margin: 9px 0; font-family: var(--mono); font-size: 0.76rem; }
-    .w-track { position: relative; height: 18px; }
-    .w-line { position: absolute; top: 8px; left: 0; right: 0; height: 2px; background: #27272A; }
-    .w-span { position: absolute; top: 8px; height: 2px; }
-    .w-iqr  { position: absolute; top: 4px; height: 10px; border-radius: 3px; }
-    .w-med  { position: absolute; top: 2px; width: 2.5px; height: 14px; background: #FFF; border-radius: 2px; }
-
-    /* Bento Grid */
-    .bento { display: grid; grid-template-columns: repeat(12, 1fr); gap: 14px; }
-    .b-card {
+    /* Transparent Impact Table */
+    .table-wrap {
       background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
-      padding: 22px; transition: border-color 0.2s, background 0.2s;
+      overflow-x: auto; box-shadow: var(--shadow-sm);
     }
-    .b-card:hover { border-color: var(--border-strong); background: #141418; }
-    .b-tag { font-family: var(--mono); font-size: 0.7rem; font-weight: 700; color: var(--text-3); letter-spacing: 0.06em; text-transform: uppercase; margin-bottom: 10px; display: flex; align-items: center; gap: 8px; }
-    .b-tag i { width: 6px; height: 6px; border-radius: 50%; background: var(--cyan); display: inline-block; }
-    .b-tag.green i { background: var(--emerald-soft); }
-    .b-tag.orange i { background: var(--orange); }
-    .b-card h3 { font-size: 1.06rem; font-weight: 700; margin-bottom: 8px; }
-    .b-card p { color: var(--text-2); font-size: 0.9rem; margin-bottom: 10px; }
-    .b-card ul { list-style: none; display: grid; gap: 6px; }
-    .b-card li { color: var(--text-2); font-size: 0.87rem; padding-left: 16px; position: relative; }
-    .b-card li::before { content: ">"; position: absolute; left: 0; color: var(--cyan); font-weight: 700; font-family: var(--mono); }
-    code { font-family: var(--mono); font-size: 0.82em; color: #E4E4E7; background: rgba(255,255,255,0.06); padding: 1px 5px; border-radius: 4px; }
-
-    /* Table */
-    .table-box { border: 1px solid var(--border); border-radius: 12px; overflow: auto; background: #0A0A0D; }
-    table { width: 100%; border-collapse: collapse; font-size: 0.86rem; }
-    th, td { text-align: left; padding: 12px 15px; border-bottom: 1px solid var(--border); }
-    th { background: #111114; color: var(--text-3); font-family: var(--mono); font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.06em; }
+    table { width: 100%; border-collapse: collapse; text-align: left; font-size: 0.88rem; }
+    th, td { padding: 14px 18px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { font-family: var(--mono); font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-3); background: var(--surface-2); }
     tr:last-child td { border-bottom: none; }
-    .tier-hi  { color: var(--emerald-soft); font-family: var(--mono); font-weight: 700; }
-    .tier-md  { color: var(--cyan); font-family: var(--mono); font-weight: 700; }
-    .tier-lo  { color: var(--amber); font-family: var(--mono); font-weight: 700; }
+    .impact-pill {
+      display: inline-block; font-family: var(--mono); font-size: 0.72rem; font-weight: 700;
+      padding: 3px 8px; border-radius: 6px; white-space: nowrap;
+      color: var(--emerald-soft); background: var(--emerald-bg); border: 1px solid var(--emerald-border);
+    }
+    .impact-pill.mod { color: var(--accent-soft); background: var(--accent-bg); border-color: var(--accent-border); }
+    .impact-pill.sub { color: var(--text-2); background: var(--surface-2); border-color: var(--border-strong); }
+
+    /* 3-Repo Ecosystem */
+    .suite-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+    .suite-card {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
+      padding: 22px; display: flex; flex-direction: column; justify-content: space-between; gap: 14px;
+      box-shadow: var(--shadow-sm);
+    }
+    .suite-card.current { border-color: var(--cyan); box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.35), var(--shadow-sm); }
+    .suite-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+    .suite-name { font-size: 1.08rem; font-weight: 800; color: var(--text); }
+    .suite-badge {
+      font-family: var(--mono); font-size: 0.68rem; font-weight: 700; padding: 2px 8px; border-radius: 999px;
+      background: var(--surface-2); border: 1px solid var(--border-strong); color: var(--text-2);
+    }
+    .suite-card.current .suite-badge { background: rgba(56, 189, 248, 0.14); border-color: rgba(56, 189, 248, 0.38); color: var(--cyan); }
+    .suite-card p { font-size: 0.87rem; color: var(--text-2); }
+    .suite-link { font-size: 0.84rem; font-weight: 600; font-family: var(--mono); }
 
     /* FAQ */
-    .faq-grid { display: grid; gap: 10px; max-width: 880px; }
-    details { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 16px 20px; }
-    details[open] { border-color: var(--border-strong); }
-    summary { cursor: pointer; font-weight: 600; font-size: 0.96rem; list-style: none; display: flex; justify-content: space-between; align-items: center; }
-    summary::-webkit-details-marker { display: none; }
-    summary::after { content: "+"; font-family: var(--mono); color: var(--text-3); font-size: 1.1rem; }
-    details[open] summary::after { content: "-"; color: var(--cyan); }
-    details p { margin-top: 10px; color: var(--text-2); font-size: 0.9rem; }
+    .faq { display: grid; gap: 10px; max-width: 900px; }
+    details {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+      padding: 15px 18px; box-shadow: var(--shadow-sm);
+    }
+    summary { font-weight: 700; font-size: 0.94rem; cursor: pointer; list-style: none; display: flex; justify-content: space-between; align-items: center; }
+    summary::after { content: '+'; font-family: var(--mono); color: var(--text-3); font-size: 1.1rem; }
+    details[open] summary::after { content: '−'; color: var(--accent-soft); }
+    details p { margin-top: 10px; font-size: 0.88rem; color: var(--text-2); }
 
-    footer { border-top: 1px solid var(--border); padding: 34px 0 46px; color: var(--text-3); font-size: 0.84rem; }
-    .foot-inner { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 16px; }
-    .foot-links { display: flex; flex-wrap: wrap; gap: 20px; }
+    /* Footer */
+    footer { border-top: 1px solid var(--border); padding: 34px 0 46px; font-size: 0.84rem; color: var(--text-3); }
+    .foot-inner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; }
+    .foot-links { display: flex; flex-wrap: wrap; gap: 18px; }
     .foot-links a { color: var(--text-2); }
-    .foot-links a:hover { color: var(--text); }
 
-    @media (max-width: 880px) {
-      .metrics, .mock-cards { grid-template-columns: repeat(2, 1fr); }
-      .mock-main, .plots-grid { grid-template-columns: 1fr; }
-      .span-7, .span-5, .span-6, .span-12 { grid-column: span 12; }
-      .nav-links .hide-sm { display: none; }
-      .w-row { grid-template-columns: 74px 1fr 98px; font-size: 0.7rem; }
+    @media (max-width: 900px) {
+      .nav-links { display: none; }
+      .bento, .suite-grid { grid-template-columns: 1fr; }
+      .metrics { grid-template-columns: repeat(2, 1fr); }
     }
   </style>
 </head>
@@ -306,457 +382,223 @@
 
   <nav>
     <div class="wrap nav-inner">
-      <div class="logo">
-        <div class="logo-mark">JL</div>
-        WinJitterLab
+      <a class="logo" href="#">
+        <span class="logo-mark">WJ</span>
+        <span>WinJitterLab</span>
         <span class="ver-pill">v4.7.1</span>
-      </div>
-      <div class="nav-links">
-        <a href="#plots" class="hide-sm" data-i18n="nav_plots">Ping Plots</a>
-        <a href="#features" class="hide-sm" data-i18n="nav_net">Network Tuning</a>
-        <a href="#impact" class="hide-sm" data-i18n="nav_imp">Real Impact</a>
-        <a href="#faq" class="hide-sm">FAQ</a>
-        <a href="https://winoptimusprime.github.io/WinCS2Lab/" target="_blank" rel="noopener" class="hide-sm" data-i18n="nav_cs2">WinCS2Lab (Full PC)</a>
-        <div class="lang-switch" role="group" aria-label="Language">
-          <button type="button" class="lang-btn active" id="langEn" onclick="setLang('en', true)">EN</button>
-          <button type="button" class="lang-btn" id="langEs" onclick="setLang('es', true)">ES</button>
+      </a>
+      <div class="nav-right">
+        <div class="nav-links">
+          <a href="#features" data-i18n="nav_features">Features</a>
+          <a href="#impact" data-i18n="nav_impact">Real Impact</a>
+          <a href="#suite" data-i18n="nav_suite">3-Tool Suite</a>
+          <a href="#faq" data-i18n="nav_faq">FAQ</a>
         </div>
-        <a href="https://github.com/WinOptimusPrime/WinJitterLab" target="_blank" rel="noopener" class="gh-btn">
-          GitHub
-          <span class="star-count" id="ghStars">MIT</span>
+        <div class="pill-switch" role="group" aria-label="Theme">
+          <button type="button" class="pill-btn" id="btnThemeDark" onclick="setTheme('dark')" data-i18n="theme_dark">Dark</button>
+          <button type="button" class="pill-btn" id="btnThemeLight" onclick="setTheme('light')" data-i18n="theme_light">Light</button>
+        </div>
+        <div class="pill-switch" role="group" aria-label="Language">
+          <button type="button" class="pill-btn active" id="btnEn" onclick="setLang('en')">EN</button>
+          <button type="button" class="pill-btn" id="btnEs" onclick="setLang('es')">ES</button>
+        </div>
+        <a class="gh-btn" href="https://github.com/WinOptimusPrime/WinJitterLab" target="_blank" rel="noopener">
+          <span>GitHub</span>
+          <span class="star-count" id="starCount">—</span>
         </a>
       </div>
     </div>
   </nav>
 
   <main class="wrap">
-    <!-- Hero -->
     <header class="hero">
       <div class="eyebrow">
         <span class="eyebrow-dot"></span>
-        <span data-i18n="hero_eyebrow">STRICTLY NETWORK-ONLY • CS2 &amp; FACEIT • ANTI-CHEAT SAFE</span>
+        <span data-i18n="eyebrow">NETWORK-ONLY STANDALONE · ONE-WAY UDP/123 · ZERO OS/GPU EDITS</span>
       </div>
-      <h1 data-i18n="hero_h1">Measure real ping &amp; bufferbloat. Fine-tune your Windows network cleanly.</h1>
-      <p class="hero-sub" data-i18n-html="hero_sub">
-        Single-file 60Hz interpolated latency telemetry dashboard, auto-zoom FACEIT &amp; Valve CS2 regional route map,
-        9-point live network auditor, and strictly network-only optimizer with exact pre-change <strong>Restore</strong>.
-      </p>
+      <h1 data-i18n="h1">Measure True One-Way UDP Jitter &amp; Fix Bufferbloat — Network Only.</h1>
+      <p class="hero-sub" data-i18n="hero_sub">Single-file Windows 10/11 telemetry lab &amp; network-only optimizer. Separates real ↑ Upload and ↓ Download UDP/123 jitter, eliminates false-positive ICMP packet loss on Valve Germany &amp; FACEIT, and tunes your Ethernet NIC without touching CPU, GPU, or Windows services.</p>
 
       <div class="cmd-shell">
         <div class="cmd-bar">
           <div class="dots"><span class="dot"></span><span class="dot"></span><span class="dot"></span></div>
-          <span data-i18n="cmd_bar">PowerShell 5.1+ · Standard or Admin (Auto-Elevates on Optimize)</span>
+          <span data-i18n="cmd_label">Windows Terminal / PowerShell (Admin for 1-Click Optimize)</span>
         </div>
         <div class="cmd-body">
           <span class="cmd-prompt">&gt;</span>
-          <code class="cmd-text" id="irmCmd">irm https://raw.githubusercontent.com/WinOptimusPrime/WinJitterLab/main/WinJitterLab.ps1 | iex</code>
-          <button class="copy-btn" id="copyBtn" onclick="copyCmd()" data-i18n="copy_btn">Copy</button>
+          <code class="cmd-text" id="cmdText">irm https://raw.githubusercontent.com/WinOptimusPrime/WinJitterLab/main/WinJitterLab.ps1 | iex</code>
+          <button type="button" class="copy-btn" id="copyBtn" onclick="copyCmd()" data-i18n="copy_btn">Copy</button>
         </div>
         <div class="cmd-foot">
-          <span data-i18n-html="cmd_foot_l">Press <kbd>Win</kbd> + <kbd>X</kbd> &rarr; <strong>Terminal</strong> &rarr; Paste &amp; Enter</span>
-          <span data-i18n="cmd_foot_r">Zero install · Zero drivers · Strictly network-only</span>
+          <span data-i18n="cmd_hint">Press <kbd>Win</kbd> + <kbd>X</kbd> &rarr; <strong>Terminal</strong>, paste &amp; press <kbd>Enter</kbd>.</span>
+          <a href="https://github.com/WinOptimusPrime/WinJitterLab/blob/main/WinJitterLab.ps1" target="_blank" rel="noopener" data-i18n="inspect_src">Inspect source code &rarr;</a>
         </div>
       </div>
 
       <div class="metrics">
-        <div class="metric"><strong>60 FPS</strong><span data-i18n="m1_l">Interpolated Live Graph</span></div>
-        <div class="metric"><strong data-i18n="m2_v">22 Relays</strong><span data-i18n="m2_l">FACEIT &amp; Valve CS2 Map</span></div>
-        <div class="metric"><strong data-i18n="m3_v">9-Point</strong><span data-i18n="m3_l">Live Network Auditor</span></div>
-        <div class="metric"><strong>100%</strong><span data-i18n="m4_l">Exact JSON Restore</span></div>
+        <div class="metric"><strong>One-Way UDP/123</strong><span data-i18n="m1">RFC 5905 ↑ UL / ↓ DL Split</span></div>
+        <div class="metric"><strong>0% False Loss</strong><span data-i18n="m2">Valve DE &amp; FACEIT CoPP-Safe</span></div>
+        <div class="metric"><strong>Network Only</strong><span data-i18n="m3">Zero OS, CPU or GPU Edits</span></div>
+        <div class="metric"><strong>100% Revert</strong><span data-i18n="m4">Exact Machine Defaults Saved</span></div>
       </div>
 
-      <!-- Interactive Simulated Desktop Dashboard Preview with Live 60Hz Ping Plot -->
-      <div class="preview-wrap">
-        <div class="preview-glow"></div>
-        <div class="app-frame">
-          <div class="app-titlebar">
-            <div class="dots"><span class="dot"></span><span class="dot"></span><span class="dot"></span></div>
-            <span>WinJitterLab v4.7.1 — CS2 &amp; FACEIT Bufferbloat Telemetry, Regional Map &amp; Network-Only Optimizer</span>
-            <span style="color:#34D399;">ADMIN MODE</span>
-          </div>
-          <div class="app-body">
-            <div class="mock-head">
-              <div>
-                <div style="font-weight:800;font-size:1rem;">WinJitterLab <span style="color:#818CF8;font-size:0.78rem;">v4.7.1</span></div>
-                <div style="font-size:0.73rem;color:#71717A;font-family:var(--mono);margin-top:2px;">Target: Valve CS2 Amsterdam (155.133.248.34) &middot; 5Hz Rate-Limit-Safe ICMP &middot; FACEIT / VAC / Vanguard Safe</div>
-              </div>
-              <div class="badges-row">
-                <div class="badge-box"><small>CS2 GAMING</small><b>Great</b></div>
-                <div class="badge-box"><small>NET AUDIT</small><b>100%</b></div>
-                <div class="badge-box grade"><small>BLOAT GRADE</small><b>A</b></div>
-              </div>
-            </div>
-
-            <div class="mock-cards">
-              <div class="mock-card">
-                <small>LIVE PING &amp; JITTER</small>
-                <div class="big" style="color:#34D399;" id="demoPing">5.3 ms</div>
-                <span style="color:#FB923C;" id="demoJit">Jitter: 0.51 ms | RFC: 0.44 ms</span>
-              </div>
-              <div class="mock-card">
-                <small>PACKET LOSS &amp; STATUS</small>
-                <div class="big" style="color:#34D399;">0.0%</div>
-                <span style="color:#38BDF8;">(0/92 total) &middot; 3-Phase Complete</span>
-              </div>
-              <div class="mock-card">
-                <small>DOWNLOAD SPEED</small>
-                <div class="big" style="color:#38BDF8;">907.7 Mbps</div>
-                <span>DL Active: +0.3ms (P95 +3.5ms)</span>
-              </div>
-              <div class="mock-card">
-                <small>UPLOAD SPEED</small>
-                <div class="big" style="color:#818CF8;">780.8 Mbps</div>
-                <span>UL Active: +8.8ms (P95 +15.7ms)</span>
-              </div>
-            </div>
-
-            <div class="mock-main">
-              <div class="mock-panel">
-                <div class="panel-hdr">
-                  <span>60Hz INTERPOLATED PING &amp; JITTER WAVEFORM (LIVE PREVIEW)</span>
-                  <span><span style="color:#38BDF8;">- Ping</span> &nbsp; <span style="color:#FB923C;">- Jitter</span></span>
-                </div>
-                <div class="wave-well">
-                  <canvas id="liveWaveCanvas"></canvas>
-                </div>
-              </div>
-
-              <div class="mock-panel">
-                <div class="panel-hdr">
-                  <span>REGIONAL ROUTE MAP (EUROPE AUTO-ZOOM)</span>
-                  <span style="color:#38BDF8;">AMS &middot; 5.3ms</span>
-                </div>
-                <div class="map-well">
-                  <svg viewBox="0 0 320 145" width="100%" height="100%" aria-label="Europe CS2 and FACEIT Route Map">
-                    <rect width="320" height="145" fill="#0A0A0D"/>
-                    <!-- Minimal Stylized Europe Vector Silhouette -->
-                    <path d="M55,108 L48,92 L78,76 L104,64 L126,56 L152,58 L178,48 L212,40 L248,28 L278,52 L252,82 L214,96 L176,94 L152,110 L124,104 L98,118 L68,120 Z" fill="#181820" stroke="#3F3F52" stroke-width="1.2"/>
-                    <path d="M74,48 L96,42 L102,60 L78,66 Z" fill="#181820" stroke="#3F3F52" stroke-width="1.1"/>
-                    <path d="M138,16 L176,10 L214,22 L198,42 L160,38 L142,30 Z" fill="#181820" stroke="#3F3F52" stroke-width="1.1"/>
-                    <!-- Geodesic Route Arc -->
-                    <path d="M126,54 Q138,34 152,62" fill="none" stroke="rgba(56,189,248,0.35)" stroke-width="4"/>
-                    <path d="M126,54 Q138,34 152,62" fill="none" stroke="#38BDF8" stroke-width="1.6"/>
-                    <!-- Nodes: Green=YOU, Orange=FACEIT, Cyan=Valve -->
-                    <circle cx="126" cy="54" r="7" fill="none" stroke="#10B981" stroke-width="1.2" opacity="0.6"/>
-                    <circle cx="126" cy="54" r="3.5" fill="#10B981"/>
-                    <circle cx="132" cy="58" r="3.5" fill="#38BDF8" stroke="#FFF" stroke-width="1.2"/>
-                    <circle cx="128" cy="64" r="3" fill="#FF5500"/>
-                    <circle cx="152" cy="68" r="3" fill="#FF5500"/>
-                    <circle cx="96" cy="62" r="3" fill="#38BDF8"/>
-                    <circle cx="112" cy="78" r="3" fill="#38BDF8"/>
-                    <circle cx="188" cy="78" r="3" fill="#38BDF8"/>
-                    <circle cx="212" cy="28" r="3" fill="#FF5500"/>
-                    <circle cx="78" cy="112" r="3" fill="#38BDF8"/>
-                    <g font-family="Consolas, monospace" font-size="8">
-                      <text x="139" y="59" fill="#FFFFFF" font-weight="700">AMS 5ms</text>
-                      <text x="158" y="71" fill="#FB923C">F-FRA 13ms</text>
-                      <text x="64" y="64" fill="#7DD3FC">LHR 9ms</text>
-                      <text x="118" y="83" fill="#7DD3FC">PAR 8ms</text>
-                      <text x="194" y="81" fill="#7DD3FC">VIE 24ms</text>
-                      <text x="218" y="31" fill="#FB923C">HEL 13ms</text>
-                      <text x="84" y="115" fill="#7DD3FC">MAD 27ms</text>
-                      <text x="6" y="139" fill="#71717A">Green=YOU  Orange=FACEIT  Cyan=Valve</text>
-                    </g>
-                  </svg>
-                </div>
-                <div class="srv-mini">
-                  <div class="srv-row active"><span>[V] Valve CS2 Amsterdam</span><span>5.3 ms</span></div>
-                  <div class="srv-row"><span>[F] FACEIT Amsterdam</span><span style="color:#FB923C;">4.5 ms</span></div>
-                </div>
-              </div>
-            </div>
+      <div class="showcase">
+        <div class="shot-frame">
+          <img class="shot-img shot-dark" src="assets/winjitterlab-dark.png" alt="WinJitterLab v4.7.1 One-Way UDP Dashboard in Dark Mode" />
+          <img class="shot-img shot-light" src="assets/winjitterlab-light.png" alt="WinJitterLab v4.7.1 One-Way UDP Dashboard in Light Mode" />
+          <div class="shot-caption">
+            <span data-i18n="shot_cap">Real lossless capture of WinJitterLab v4.7.1 — minimalist top-menu UI adapting automatically to Dark Mode and Light Mode.</span>
+            <code>WinJitterLab.ps1</code>
           </div>
         </div>
       </div>
     </header>
 
-    <!-- Real-World Ping & Bufferbloat Plots -->
-    <section id="plots">
-      <div class="sec-eyebrow" data-i18n="pl_eyebrow">MEASURED TELEMETRY · KPN NL 1 GBPS FIBER EXAMPLE (NO SQM ROUTER)</div>
-      <h2 data-i18n="pl_h2">Real Ping, Jitter &amp; Bufferbloat Plots</h2>
-      <p class="sec-desc" data-i18n="pl_desc">Measured on Windows 11 + Realtek 2.5GbE + stock ISP router (zero SQM) before and after WinJitterLab. Every chart reflects real empirical pings — no synthetic numbers.</p>
-
-      <div class="plots-grid">
-        <!-- Plot 1: Before vs After Latency & Jitter Bars -->
-        <div class="plot-card span-7">
-          <h3 data-i18n="p1_h3">Before vs. After Latency &amp; Jitter (Lower is Better)</h3>
-          <p class="plot-sub" data-i18n="p1_sub">Stock Windows 11 + 2.5GbE Auto defaults vs. WinJitterLab optimal network profile</p>
-
-          <div class="bar-legend">
-            <span><i class="sw" style="background:#F43F5E;"></i><span data-i18n="leg_before">Before (Stock Defaults)</span></span>
-            <span><i class="sw" style="background:#10B981;"></i><span data-i18n="leg_after">After WinJitterLab</span></span>
-          </div>
-
-          <div class="bar-group">
-            <div>
-              <div class="bar-item-head"><strong data-i18n="b_dl">Download Bufferbloat (1 Gbps Load)</strong><span>+30.0 ms &rarr; +0.3 ms (-99%)</span></div>
-              <div class="bar-track"><div class="bar-fill bar-before" style="width:92%;"></div></div>
-              <div class="bar-track"><div class="bar-fill bar-after" style="width:1.8%;"></div></div>
-            </div>
-            <div>
-              <div class="bar-item-head"><strong data-i18n="b_uj">Unloaded Jitter (Waveform)</strong><span>3.40 ms &rarr; 0.90 ms (-73%)</span></div>
-              <div class="bar-track"><div class="bar-fill bar-before" style="width:68%;"></div></div>
-              <div class="bar-track"><div class="bar-fill bar-after" style="width:18%;"></div></div>
-            </div>
-            <div>
-              <div class="bar-item-head"><strong data-i18n="b_lan">Local LAN Router Jitter (200 pings)</strong><span>1.20 ms &rarr; 0.18 ms (-85%)</span></div>
-              <div class="bar-track"><div class="bar-fill bar-before" style="width:48%;"></div></div>
-              <div class="bar-track"><div class="bar-fill bar-after" style="width:7%;"></div></div>
-            </div>
-            <div>
-              <div class="bar-item-head"><strong data-i18n="b_ul">Upload Queue Median (4 Streams)</strong><span>32.9 ms &rarr; 8.8 ms (-73%)</span></div>
-              <div class="bar-track"><div class="bar-fill bar-before" style="width:88%;"></div></div>
-              <div class="bar-track"><div class="bar-fill bar-after" style="width:24%;"></div></div>
-            </div>
-            <div>
-              <div class="bar-item-head"><strong data-i18n="b_max">Upload Max Latency Spike</strong><span>86.1 ms &rarr; 17.8 ms (-79%)</span></div>
-              <div class="bar-track"><div class="bar-fill bar-before" style="width:100%;"></div></div>
-              <div class="bar-track"><div class="bar-fill bar-after" style="width:21%;"></div></div>
-            </div>
-          </div>
-        </div>
-
-        <!-- Plot 2: Empirical Realtek TX Ring U-Curve SVG Line Plot -->
-        <div class="plot-card span-5">
-          <h3 data-i18n="p2_h3">Empirical TX Ring Buffer U-Curve</h3>
-          <p class="plot-sub" data-i18n="p2_sub">Router P95 ping under 4-stream upload load (LSOv2 Disabled)</p>
-          <div style="background:#0A0A0D;border:1px solid var(--border);border-radius:10px;padding:12px;">
-            <svg viewBox="0 0 360 215" width="100%" aria-label="TX Ring Buffer U-Curve Latency Chart">
-              <!-- Horizontal Grid -->
-              <g stroke="#222228" stroke-width="1" stroke-dasharray="3 4">
-                <line x1="42" y1="22"  x2="342" y2="22"/>
-                <line x1="42" y1="68"  x2="342" y2="68"/>
-                <line x1="42" y1="114" x2="342" y2="114"/>
-                <line x1="42" y1="160" x2="342" y2="160"/>
-              </g>
-              <g font-family="Consolas, monospace" font-size="10" fill="#71717A">
-                <text x="6" y="25">36ms</text>
-                <text x="6" y="71">27ms</text>
-                <text x="6" y="117">18ms</text>
-                <text x="6" y="163">9ms</text>
-              </g>
-              <!-- Filled area under curve -->
-              <polygon points="75,48 165,86 245,126 320,44 320,175 75,175" fill="rgba(56,189,248,0.09)"/>
-              <!-- U-Curve Line -->
-              <polyline points="75,48 165,86 245,126 320,44" fill="none" stroke="#38BDF8" stroke-width="2.6" stroke-linejoin="round"/>
-              <!-- Data Points -->
-              <circle cx="75"  cy="48"  r="4.5" fill="#F43F5E"/>
-              <circle cx="165" cy="86"  r="4.5" fill="#FBBF24"/>
-              <circle cx="245" cy="126" r="6.5" fill="#10B981" stroke="#FFF" stroke-width="1.8"/>
-              <circle cx="320" cy="44"  r="4.5" fill="#F43F5E"/>
-              <!-- Value Labels -->
-              <g font-family="Consolas, monospace" font-size="10.5" text-anchor="middle">
-                <text x="75"  y="37"  fill="#F43F5E">30.9ms</text>
-                <text x="165" y="75"  fill="#FBBF24">23.4ms</text>
-                <text x="245" y="148" fill="#34D399" font-weight="700">15.7ms (BEST)</text>
-                <text x="320" y="33"  fill="#F43F5E">31.6ms</text>
-              </g>
-              <!-- X Axis Labels -->
-              <g font-family="Consolas, monospace" font-size="10" fill="#A1A1AA" text-anchor="middle">
-                <text x="75"  y="196">TX 64</text>
-                <text x="165" y="196">TX 256</text>
-                <text x="245" y="196" fill="#34D399" font-weight="700">TX 512</text>
-                <text x="320" y="196">TX 1024</text>
-              </g>
-            </svg>
-          </div>
-          <p style="font-size:0.82rem;color:var(--text-2);" data-i18n-html="p2_note">Below <code>512</code>, disabling <code>LSOv2</code> starves the hardware ring into Windows' slower NDIS software queue; above <code>512</code>, the NIC ring itself deepens. <code>512 / 512</code> hits the floor.</p>
-        </div>
-
-        <!-- Plot 3: Latency Spread Whisker Plot -->
-        <div class="plot-card span-12">
-          <h3 data-i18n="p3_h3">3-Phase Latency Spread Distribution (Min / IQR / Median / P95)</h3>
-          <p class="plot-sub" data-i18n="p3_sub">Example post-optimization 3-phase run against Valve CS2 Amsterdam (scale: 0–25 ms)</p>
-          <div class="whisker-box">
-            <div class="w-row">
-              <span style="color:#34D399;font-weight:700;">UNLOADED</span>
-              <div class="w-track">
-                <div class="w-line"></div>
-                <div class="w-span" style="left:17%;width:8%;background:#34D399;"></div>
-                <div class="w-iqr"  style="left:19%;width:4.5%;background:#34D399;"></div>
-                <div class="w-med"  style="left:21%;"></div>
-              </div>
-              <span style="color:#D4D4D8;">4.3 / 5.3 / 6.2 ms</span>
-            </div>
-            <div class="w-row">
-              <span style="color:#38BDF8;font-weight:700;">DOWNLOAD</span>
-              <div class="w-track">
-                <div class="w-line"></div>
-                <div class="w-span" style="left:18%;width:18%;background:#38BDF8;"></div>
-                <div class="w-iqr"  style="left:20%;width:8%;background:#38BDF8;"></div>
-                <div class="w-med"  style="left:22.4%;"></div>
-              </div>
-              <span style="color:#D4D4D8;">4.5 / 5.6 / 9.1 ms</span>
-            </div>
-            <div class="w-row">
-              <span style="color:#818CF8;font-weight:700;">UPLOAD</span>
-              <div class="w-track">
-                <div class="w-line"></div>
-                <div class="w-span" style="left:19%;width:44%;background:#818CF8;"></div>
-                <div class="w-iqr"  style="left:27%;width:22%;background:#818CF8;"></div>
-                <div class="w-med"  style="left:35%;"></div>
-              </div>
-              <span style="color:#D4D4D8;">4.8 / 8.8 / 15.7 ms</span>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- Strictly Network-Only Features -->
     <section id="features">
-      <div class="sec-eyebrow" data-i18n="ft_eyebrow">STRICTLY NETWORK-ONLY ARCHITECTURE</div>
-      <h2 data-i18n="ft_h2">Everything your network stack needs. Zero unrelated OS bloat.</h2>
-      <p class="sec-desc" data-i18n-html="ft_desc">WinJitterLab never touches CPU power plans, Windows shell, services, or anti-cheat security — only verifiable Ethernet, NDIS, TCP/UDP, DNS &amp; bufferbloat settings, all toggleable in <strong>Customize (7/7)</strong>.</p>
-
+      <div class="sec-eyebrow" data-i18n="feat_eye">WHAT'S INSIDE v4.7.1</div>
+      <h2 data-i18n="feat_h2">Scientific UDP telemetry + strictly network-only tuning.</h2>
+      <p class="sec-desc" data-i18n="feat_desc">Built for players who want transparent jitter measurement and clean Ethernet tuning without letting a script touch their Windows power plan, services, or GPU.</p>
       <div class="bento">
-        <div class="b-card span-6">
-          <div class="b-tag"><i></i><span data-i18n="f1_tag">01 · 60 FPS Telemetry &amp; 5Hz Clean ICMP</span></div>
-          <h3 data-i18n="f1_h3">Silky 60Hz Visuals Without Triggering ICMP Rate-Limits</h3>
-          <ul data-i18n-html="f1_ul">
-            <li><strong>Live 60Hz Monitor</strong> renders a 360-frame interpolated oscilloscope; <strong>Full Test</strong> renders smooth Catmull-Rom splines across Unloaded &rarr; Download &rarr; Upload</li>
-            <li>Probes stay at <strong>~5 pings/sec</strong> so Google DNS, Valve SDR &amp; FACEIT servers don't drop replies</li>
-            <li>Separates <strong>idle packet loss</strong> from 100%-upload-flood tail-drops so you see true line quality</li>
-          </ul>
+        <div class="card">
+          <span class="card-tag">ONE-WAY UDP/123</span>
+          <h3 data-i18n="f1_t">Separate ↑ Upload &amp; ↓ Download Jitter</h3>
+          <p data-i18n="f1_p">Compiled C# RFC 5905 UDP/123 probe (Cloudflare 162.159.200.1 + Google failover, CS2-range source port) separates hardware T2−T1 upload jitter from T4−T3 download jitter — matching CS2 telemetry.</p>
         </div>
-
-        <div class="b-card span-6">
-          <div class="b-tag orange"><i></i><span data-i18n="f2_tag">02 · Auto-Zoom Regional FACEIT &amp; Valve Map</span></div>
-          <h3 data-i18n="f2_h3">22 Live-Verified Gaming Relays Across Europe, NA &amp; APAC</h3>
-          <ul data-i18n-html="f2_ul">
-            <li>Auto-zooms into your continent with non-overlapping city + live ping labels and a 1-click <code>World / Region</code> toggle</li>
-            <li>Instant <code>All / FACEIT / Valve</code> filter pills — defaults to your closest Valve CS2 SDR relay (0.0% ICMP rate-limit loss) while keeping all FACEIT servers selectable</li>
-            <li>Computes real Haversine distance (km) and theoretical glass-fiber speed-of-light RTT floor</li>
-          </ul>
+        <div class="card">
+          <span class="card-tag">ZERO FALSE LOSS</span>
+          <h3 data-i18n="f2_t">Valve Germany &amp; FACEIT Safe</h3>
+          <p data-i18n="f2_p">Measures real packet loss strictly over One-Way UDP/123, tracking game-relay ICMP CoPP rate-limits separately so Frankfurt/FACEIT routers never trigger fake 2–10% loss warnings.</p>
         </div>
-
-        <div class="b-card span-6">
-          <div class="b-tag green"><i></i><span data-i18n="f3_tag">03 · Universal NIC &amp; Safe Win11 BBRv2</span></div>
-          <h3 data-i18n="f3_h3">Works on Any Wired Ethernet Adapter (Any Name or Vendor)</h3>
-          <ul data-i18n-html="f3_ul">
-            <li>Auto-detects Realtek, Intel I219/I225/I226, Killer, Marvell &amp; Broadcom NICs dynamically</li>
-            <li>Sets <code>TX/RX = 512</code>, enables hardware-safe NIC PCI MSI Mode &amp; High IRQ Priority, disables Interrupt Moderation, Flow Control, EEE, Green Ethernet, LSOv2, RSC, ARP/NS, WoL &amp; <code>ms_pacer</code> while keeping HW Checksums ON</li>
-            <li>Enables Safe <code>BBRv2</code> + <code>pacingprofile=always</code> with IPv4/IPv6 <code>loopbacklargemtu=disable</code> first + <strong>6 live loopback tests &amp; auto-rollback</strong></li>
-          </ul>
+        <div class="card">
+          <span class="card-tag">60HZ WAVEFORM &amp; MAP</span>
+          <h3 data-i18n="f3_t">Auto-Zoom FACEIT &amp; Valve Map</h3>
+          <p data-i18n="f3_p">Live 60 FPS Catmull-Rom oscilloscope, 3-phase Unloaded / Download / Upload bufferbloat benchmark, Min/Med/P95 whiskers, and 22 live FACEIT &amp; Valve CS2 relays with fiber speed-of-light floor.</p>
         </div>
-
-        <div class="b-card span-6">
-          <div class="b-tag"><i></i><span data-i18n="f4_tag">04 · Live 9-Point Auditor &amp; Exact Restore</span></div>
-          <h3 data-i18n="f4_h3">Full Pre-Change Machine Snapshot &amp; 1-Click Rollback</h3>
-          <ul data-i18n-html="f4_ul">
-            <li>Locale-independent <strong>Live 9-Point Network Auditor</strong> scores your network stack (<code>0-100%</code>) before and after optimization</li>
-            <li>Scans &amp; preserves every original adapter property, binding, DNS, TCP/UDP &amp; network-registry value into <code>original_machine_defaults.json</code> before changing anything</li>
-            <li><strong>Restore</strong> puts every single network setting right back to your machine's exact original state (never touches unrelated CPU/GPU/power-plan settings)</li>
-          </ul>
+        <div class="card">
+          <span class="card-tag">UNIVERSAL NIC</span>
+          <h3 data-i18n="f4_t">TX/RX=512 &amp; Zero Coalescing</h3>
+          <p data-i18n="f4_p">Auto-detects Realtek, Intel, Killer, Marvell &amp; Broadcom wired NICs. Disables Interrupt Moderation, EEE, Flow Control, LSOv2, RSC, ms_pacer &amp; UDP URO/USO while keeping HW Checksums ON.</p>
+        </div>
+        <div class="card">
+          <span class="card-tag">SAFE BBRv2</span>
+          <h3 data-i18n="f5_t">Loopback-Verified Kernel Pacing</h3>
+          <p data-i18n="f5_p">Disables IPv4/IPv6 loopbacklargemtu first (preventing Win11 Steam/Discord crashes), runs 6 live loopback stress tests, and auto-rolls back to CUBIC if any single check fails.</p>
+        </div>
+        <div class="card">
+          <span class="card-tag">TOP-MENU UI</span>
+          <h3 data-i18n="f6_t">Minimalist Top-Menu &amp; 1-Click Restore</h3>
+          <p data-i18n="f6_p">Every tab, test control, and Optimize/Customize/Restore action sits cleanly on top with zero bottom repetition. Saves original_machine_defaults.json before changing a single key.</p>
         </div>
       </div>
     </section>
 
-    <!-- Real Impact Table -->
     <section id="impact">
-      <div class="sec-eyebrow" data-i18n="im_eyebrow">TRANSPARENT ENGINEERING · NO SNAKE OIL</div>
-      <h2 data-i18n="im_h2">What actually moves the needle (and what is PC-dependent)</h2>
-      <p class="sec-desc" data-i18n="im_desc">Transparent breakdown so enthusiasts know exactly what to expect — and when a router with OpenWrt CAKE SQM is still required.</p>
-
-      <div class="table-box">
+      <div class="sec-eyebrow" data-i18n="imp_eye">TRANSPARENT EXPECTATIONS</div>
+      <h2 data-i18n="imp_h2">Real network gains vs. ISP &amp; fiber physics.</h2>
+      <p class="sec-desc" data-i18n="imp_desc">WinJitterLab is transparent about what Windows can fix and what requires an OpenWrt CAKE SQM router or belongs to residential GPON/XGS-PON upstream polling.</p>
+      <div class="table-wrap">
         <table>
           <thead>
             <tr>
-              <th data-i18n="th_set">Network Setting</th>
-              <th data-i18n="th_exp">Expected Impact</th>
-              <th data-i18n="th_why">Technical Explanation &amp; Trade-Off</th>
+              <th data-i18n="th_area">Setting / Factor</th>
+              <th data-i18n="th_imp">Expected Impact</th>
+              <th data-i18n="th_notes">Technical Notes</th>
             </tr>
           </thead>
-          <tbody data-i18n-html="im_tbody">
+          <tbody>
             <tr>
-              <td><strong>Smart Auto <code>1.0 Gbps</code> ISP-BNG Bypass</strong></td>
-              <td class="tier-hi">High (ISP-specific)</td>
-              <td>Only triggers if Full Test detects &gt;12 ms P95 download bloat on a 2.5G+ NIC hitting an over-provisioned ~1G ISP BNG. Never touches true 2+ Gbps plans.</td>
+              <td><strong>Smart Auto 1.0 Gbps BNG Bypass</strong></td>
+              <td><span class="impact-pill">High (ISP-Specific)</span></td>
+              <td data-i18n="imp_1">Triggers only when a 2.5GbE+ NIC hits an over-provisioned ~1 Gbps ISP BNG queue (&gt;12 ms P95 download bloat). Leaves true 2+ Gbps lines untouched.</td>
             </tr>
             <tr>
-              <td><strong>NIC IntMod, EEE, Flow Control, LSOv2, RSC Off + <code>TX/RX=512</code></strong></td>
-              <td class="tier-md">Small / Measurable</td>
-              <td>Cuts ~0.2–1.0 ms of NIC packet coalescing &amp; link wake jitter. Slight CPU interrupt trade-off at 1 Gbps bulk loads; HW Checksums remain ON.</td>
+              <td><strong>NIC IntMod, EEE, LSOv2, RSC Off + TX/RX=512</strong></td>
+              <td><span class="impact-pill mod">Small / Measurable</span></td>
+              <td data-i18n="imp_2">Removes ~0.2–1.0 ms of local NIC packet coalescing and power-state wake jitter. Empirically verified U-curve sweet spot at 512/512 rings.</td>
             </tr>
             <tr>
-              <td><strong>Safe Win11 <code>BBRv2</code> + Kernel Pacing (<code>always</code>)</strong></td>
-              <td class="tier-md">Moderate (under load)</td>
-              <td>CS2 gameplay uses UDP — BBRv2 tames <em>background TCP flows</em> (Steam updates, browser streams, cloud sync) so they don't bloat CS2's queue. 6 loopback tests + auto-rollback.</td>
+              <td><strong>Safe Win11 BBRv2 + Kernel Pacing</strong></td>
+              <td><span class="impact-pill mod">Moderate Under Load</span></td>
+              <td data-i18n="imp_3">CS2 uses UDP; BBRv2 keeps background TCP traffic (downloads, streams, cloud sync) from stuffing your ISP/router queue and spiking CS2 ping.</td>
             </tr>
             <tr>
-              <td><strong><code>UDP URO/USO</code>, <code>ms_pacer</code> &amp; Update P2P Off</strong></td>
-              <td class="tier-md">Low / Consistency</td>
-              <td>Prevents OS-level UDP coalescing, removes unused software QoS FIFO overhead, and blocks background Windows Update P2P uploads mid-match.</td>
+              <td><strong>UDP URO/USO, ms_pacer &amp; Update P2P Off</strong></td>
+              <td><span class="impact-pill sub">Consistency</span></td>
+              <td data-i18n="imp_4">Stops OS UDP coalescing, removes unused QoS FIFO overhead, and prevents Windows Update P2P uploads mid-match.</td>
             </tr>
             <tr>
-              <td><strong><code>TcpAckFrequency</code>, <code>TCPNoDelay</code>, <code>AFD=1500</code>, <code>NetworkThrottlingIndex</code></strong></td>
-              <td class="tier-lo">Minimal / PC-Dependent</td>
-              <td>Network-only edge-case keys kept for enthusiast completeness (toggleable in Customize). CS2 uses UDP (&lt;1024 B), so these alone won't drop CS2 ping.</td>
+              <td><strong>GPON / XGS-PON Upstream DBA Polling</strong></td>
+              <td><span class="impact-pill sub">ISP Fiber Physics</span></td>
+              <td data-i18n="imp_5">Shared optical upstream TDMA naturally adds ~0.4–1.5 ms ↑ upload jitter while ↓ download stays ~0.02 ms. WinJitterLab exposes this directly so you never chase ghosts.</td>
             </tr>
           </tbody>
         </table>
       </div>
     </section>
 
-    <!-- Ecosystem: How WinJitterLab & WinCS2Lab Work Together -->
-    <section id="ecosystem">
-      <div class="sec-eyebrow" style="color:var(--accent-soft);" data-i18n="eco_eyebrow">TWO TOOLS, ONE CS2 ECOSYSTEM</div>
-      <h2 data-i18n="eco_h2">How WinJitterLab &amp; WinCS2Lab complement each other</h2>
-      <p class="sec-desc" data-i18n-html="eco_desc"><strong>WinJitterLab</strong> handles real-time 60Hz ping/jitter telemetry, 3-phase bufferbloat testing, FACEIT/Valve relay mapping, and strictly network-only tuning. Pair it with <strong>WinCS2Lab</strong> to optimize the rest of your PC (Windows 11 footprint, Steam WebView, PCIe MSI, Penalty Software &amp; Smart NVIDIA Auto-OC) with zero conflicts.</p>
-
-      <div class="bento">
-        <div class="b-card span-6" style="border-color:rgba(56,189,248,0.38);">
-          <div class="b-tag"><i></i><span data-i18n="eco1_tag">THIS TOOL · LIVE TELEMETRY &amp; NETWORK-ONLY</span></div>
-          <h3 data-i18n="eco1_h3">WinJitterLab — Measure, Diagnose &amp; Tune Network</h3>
-          <ul data-i18n-html="eco1_ul">
-            <li>Benchmarks real <strong>Unloaded &rarr; Download &rarr; Upload</strong> ping, jitter, P95 spread &amp; packet loss before and after optimizing</li>
-            <li>Maps <strong>22 live FACEIT &amp; Valve CS2 relays</strong>, detects PON fiber DBA and over-provisioned ~1G ISP BNG download bloat</li>
-            <li>Strictly network-only: its <code>Restore</code> button reverts only network settings and never alters your CPU, GPU, or Windows tweaks</li>
-          </ul>
-        </div>
-
-        <div class="b-card span-6" style="border-color:rgba(99,102,241,0.38);">
-          <div class="b-tag green"><i style="background:#818CF8;"></i><span data-i18n="eco2_tag">COMPANION TOOL · FULL WINDOWS 11 &amp; GPU AUTO-OC</span></div>
-          <h3 data-i18n="eco2_h3">WinCS2Lab — FPS, 1% Lows, Debloat &amp; NVIDIA Auto-OC</h3>
-          <ul data-i18n-html="eco2_ul">
-            <li>Optimizes AMD X3D / Intel Hybrid power, NVMe/USB/PCIe MSI Mode, Display MPO + HAGS + VRR, Steam WebView, 30 services &amp; 54 background tasks</li>
-            <li>Detects installed FPS-draining third-party apps (<code>Penalty Software</code>) &amp; applies stock-voltage NVIDIA Auto-OC (0% polling)</li>
-            <li><strong>100% network parity:</strong> Shares WinJitterLab's exact network stack &amp; includes a built-in launcher to open WinJitterLab in 1 click</li>
-          </ul>
-          <div style="margin-top:14px;display:flex;gap:10px;flex-wrap:wrap;">
-            <a href="https://winoptimusprime.github.io/WinCS2Lab/" target="_blank" rel="noopener" class="gh-btn" id="ecoCompanionLink" style="background:rgba(99,102,241,0.16);border-color:rgba(129,140,248,0.5);color:#E0E7FF !important;" data-i18n="eco_cta">Open WinCS2Lab (Full PC &amp; NVIDIA Auto-OC) &rarr;</a>
+    <section id="suite">
+      <div class="sec-eyebrow" data-i18n="suite_eye">WHY 3 REPOSITORIES?</div>
+      <h2 data-i18n="suite_h2">Pick the exact scope you want — all synced &amp; up to date.</h2>
+      <p class="sec-desc" data-i18n="suite_desc">Every tool shares the same clean design, adaptive Light/Dark theme, and One-Way UDP/123 engineering — split cleanly by scope so you never touch settings you don't want modified.</p>
+      <div class="suite-grid">
+        <div class="suite-card">
+          <div>
+            <div class="suite-top">
+              <span class="suite-name">WindowsHero</span>
+              <span class="suite-badge" data-i18n="badge_wh">ALL-IN-ONE FLAGSHIP</span>
+            </div>
+            <p data-i18n="desc_wh">Complete Windows 10/11 gaming suite for CS2, Valorant, Apex, Fortnite &amp; all FPS: full OS tuning + built-in One-Way UDP/123 Lab + BIOS/RAM Inspector + Native NVIDIA/AMD GPU Auto-OC.</p>
           </div>
+          <a class="suite-link" href="https://winoptimusprime.github.io/WindowsHero/">Open WindowsHero v1.2.1 &rarr;</a>
+        </div>
+        <div class="suite-card current">
+          <div>
+            <div class="suite-top">
+              <span class="suite-name">WinJitterLab</span>
+              <span class="suite-badge" data-i18n="badge_wj">NETWORK-ONLY · ACTIVE</span>
+            </div>
+            <p data-i18n="desc_wj">Standalone network-only optimizer &amp; 60Hz One-Way UDP/123 Upload/Download telemetry lab with Wi-Fi low-jitter tuning, PCIe RSS, opt-in CAKE DSCP EF 46, and regional FACEIT/Valve map.</p>
+          </div>
+          <span class="suite-link" style="color:var(--cyan)" data-i18n="you_are_here">You are here (v4.7.1)</span>
+        </div>
+        <div class="suite-card">
+          <div>
+            <div class="suite-top">
+              <span class="suite-name">WinCS2Lab</span>
+              <span class="suite-badge" data-i18n="badge_wc">CS2 LEGACY · MAINTAINED</span>
+            </div>
+            <p data-i18n="desc_wc">Dedicated Counter-Strike 2 &amp; FACEIT edition (cs2_video.txt preset, Reflex, Steam No-Core-0, CS2 NVIDIA DRS &amp; Auto-OC). Kept up to date as a focused legacy option for CS2-only players.</p>
+          </div>
+          <a class="suite-link" href="https://winoptimusprime.github.io/WinCS2Lab/">Open WinCS2Lab v3.2.2 &rarr;</a>
         </div>
       </div>
-
-      <div style="margin-top:14px;background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:14px 18px;font-size:0.87rem;color:var(--text-2);" data-i18n-html="eco_flow">
-        <strong style="color:var(--text);">Recommended 3-Step Workflow:</strong> &nbsp;
-        <strong style="color:#38BDF8;">1. Measure</strong> baseline ping &amp; bloat in WinJitterLab &nbsp;&rarr;&nbsp;
-        <strong style="color:#818CF8;">2. Optimize</strong> full PC + network in WinCS2Lab (or network-only here) &nbsp;&rarr;&nbsp;
-        <strong style="color:#34D399;">3. Verify</strong> before/after 60Hz plots &amp; FACEIT/Valve routes in WinJitterLab.
+      <div class="suite-card" style="margin-top:14px;flex-direction:row;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:14px;">
+        <div style="flex:1;min-width:260px;">
+          <div class="suite-top" style="margin-bottom:4px;">
+            <span class="suite-name">Raphire / Win11Debloat</span>
+            <span class="suite-badge" data-i18n="badge_debloat">RECOMMENDED WIN11 DEBLOATER</span>
+          </div>
+          <p data-i18n="desc_debloat">Because WinJitterLab is strictly network-only, pair it with Raphire/Win11Debloat for full Windows 11 OS debloating, Copilot/AI removal, and taskbar/Explorer cleanup.</p>
+        </div>
+        <a class="suite-link" href="https://github.com/Raphire/Win11Debloat" target="_blank" rel="noopener">github.com/Raphire/Win11Debloat &rarr;</a>
       </div>
     </section>
 
-    <!-- FAQ -->
     <section id="faq">
-      <div class="sec-eyebrow" data-i18n="faq_eyebrow">TRANSPARENCY &amp; FAQ</div>
-      <h2 data-i18n="faq_h2">Clear answers about bufferbloat, fiber &amp; anti-cheat.</h2>
-      <div class="faq-grid">
-        <details open>
-          <summary data-i18n="q1">Can WinJitterLab replace an OpenWrt CAKE / SQM router?</summary>
-          <p data-i18n-html="a1">For a <strong>single PC</strong>, WinJitterLab eliminates PC-side NIC coalescing, background TCP bloat, and over-provisioned ~1G ISP BNG download bloat. However, if <strong>multiple devices</strong> in your household saturate upload/download at the same time while you play CS2, only an SQM router running OpenWrt CAKE / FQ-CoDel can enforce whole-home <code>+0 ms / +0 ms</code> isolation across every device.</p>
+      <div class="sec-eyebrow">FAQ</div>
+      <h2 data-i18n="faq_h2">Safety, Anti-Cheat &amp; Rollback</h2>
+      <div class="faq">
+        <details>
+          <summary data-i18n="q1">Does WinJitterLab touch Windows services, CPU, or GPU settings?</summary>
+          <p data-i18n="a1">Never. WinJitterLab is strictly network-only: NIC adapter properties, NDIS bindings, TCP/UDP stack, optional Cloudflare DNS, and Windows Update P2P. If you also want full OS, BIOS/RAM, and GPU tuning, use WindowsHero.</p>
         </details>
         <details>
-          <summary data-i18n="q2">Why does CS2 still show 1–2 ms upload jitter on fiber?</summary>
-          <p data-i18n-html="a2">Residential GPON / XGS-PON fiber shares upstream optical wavelengths via Dynamic Bandwidth Allocation (DBA), creating an unavoidable ~1–2 ms scheduling window between your fiber ONT and ISP Hop 2. WinJitterLab detects and flags this PON DBA signature automatically so you don't chase ISP fiber physics in Windows.</p>
+          <summary data-i18n="q2">Is it safe for FACEIT AC, VAC, and Riot Vanguard?</summary>
+          <p data-i18n="a2">100% safe. Single readable PowerShell script using only built-in Windows networking commands and standard UDP/123 sockets — zero drivers, zero WinDivert, zero process injection.</p>
         </details>
         <details>
-          <summary data-i18n="q3">Is WinJitterLab 100% safe with FACEIT AC, VAC &amp; Vanguard?</summary>
-          <p data-i18n-html="a3">Yes. It is a single readable PowerShell script using only built-in Windows networking cmdlets, standard NIC driver properties, and WPF — zero kernel drivers, zero hooks, zero background services, and zero changes to VBS, HVCI, Secure Boot, TPM, or Defender.</p>
-        </details>
-        <details>
-          <summary data-i18n="q4">Want full Windows 11 PC debloat, Penalty Software scanner &amp; NVIDIA Auto-OC too?</summary>
-          <p data-i18n-html="a4">WinJitterLab stays strictly network-only. For complete Windows 11 optimization, privacy &amp; footprint reduction, Steam WebView tuning, Penalty Software scanning, and Native NVIDIA Auto-OC (including 100% of WinJitterLab's network tweaks), check out our sister project: <a href="https://winoptimusprime.github.io/WinCS2Lab/" target="_blank" rel="noopener"><strong>WinCS2Lab</strong></a>.</p>
+          <summary data-i18n="q3">How do I restore my exact original network settings?</summary>
+          <p data-i18n="a3">Click Restore in the top bar (or run WinJitterLab.ps1 -Revert). Every original NIC, DNS, TCP/UDP, and binding setting is locked in %USERPROFILE%\WinJitterLab\original_machine_defaults.json before any edit.</p>
         </details>
       </div>
     </section>
@@ -764,224 +606,158 @@
 
   <footer>
     <div class="wrap foot-inner">
-      <span data-i18n="footer_l">MIT License · Strictly Network-Only · Zero Telemetry</span>
+      <span>MIT License &middot; WinJitterLab v4.7.1</span>
       <div class="foot-links">
-        <a href="https://github.com/WinOptimusPrime/WinJitterLab" target="_blank" rel="noopener" data-i18n="foot_repo">GitHub Repo</a>
-        <a href="https://raw.githubusercontent.com/WinOptimusPrime/WinJitterLab/main/WinJitterLab.ps1" target="_blank" rel="noopener" data-i18n="foot_raw">Inspect Raw Script</a>
-        <a href="https://winoptimusprime.github.io/WinCS2Lab/" target="_blank" rel="noopener" data-i18n="foot_cs2">WinCS2Lab (Full PC Suite)</a>
+        <a href="https://github.com/WinOptimusPrime/WinJitterLab" target="_blank" rel="noopener">WinJitterLab GitHub</a>
+        <a href="https://winoptimusprime.github.io/WindowsHero/">WindowsHero</a>
+        <a href="https://winoptimusprime.github.io/WinCS2Lab/">WinCS2Lab</a>
+        <a href="https://github.com/Raphire/Win11Debloat" target="_blank" rel="noopener">Raphire/Win11Debloat</a>
       </div>
     </div>
   </footer>
 
   <script>
-    let currentLang = 'en';
-    function copyCmd() {
-      const text = document.getElementById('irmCmd').textContent.trim();
-      const btn = document.getElementById('copyBtn');
-      navigator.clipboard.writeText(text).then(() => {
-        btn.textContent = (currentLang === 'es') ? '¡Copiado!' : 'Copied!';
-        btn.classList.add('copied');
-        setTimeout(() => { btn.textContent = (currentLang === 'es') ? 'Copiar' : 'Copy'; btn.classList.remove('copied'); }, 2200);
-      });
-    }
-
-    // Auto-detect system/browser language (EN / ES) + manual toggle
-    const enDefaults = {};
-    document.querySelectorAll('[data-i18n]').forEach(el => { enDefaults[el.dataset.i18n] = el.textContent; });
-    document.querySelectorAll('[data-i18n-html]').forEach(el => { enDefaults[el.dataset.i18nHtml] = el.innerHTML; });
-    const enTitle = document.title;
-
-    const esDict = {
-      nav_plots: 'Gráficos de Ping', nav_net: 'Ajustes de Red', nav_imp: 'Impacto Real', nav_cs2: 'WinCS2Lab (PC Completo)',
-      hero_eyebrow: 'SOLO RED · CS2 Y FACEIT · SEGURO ANTI-CHEAT',
-      hero_h1: 'Mide ping y bufferbloat reales. Afina tu red de Windows sin bloat.',
-      hero_sub: 'Panel de telemetría interpolada a 60Hz en un solo archivo, mapa regional auto-zoom de servidores FACEIT y Valve CS2, auditoría de red de 9 puntos y optimizador estrictamente de red con <strong>Restaurar</strong> exacto.',
-      cmd_bar: 'PowerShell 5.1+ · Estándar o Admin (se eleva al optimizar)', copy_btn: 'Copiar',
-      cmd_foot_l: 'Pulsa <kbd>Win</kbd> + <kbd>X</kbd> &rarr; <strong>Terminal</strong> &rarr; Pega y pulsa Enter',
-      cmd_foot_r: 'Sin instalación · Sin drivers · Estrictamente solo red',
-      m1_l: 'Gráfico interpolado en vivo', m2_v: '22 Relés', m2_l: 'Mapa FACEIT y Valve CS2',
-      m3_v: '9 Puntos', m3_l: 'Auditoría de red en vivo', m4_l: 'Restauración exacta JSON',
-      pl_eyebrow: 'TELEMETRÍA MEDIDA · EJEMPLO FIBRA 1 GBPS (SIN ROUTER SQM)',
-      pl_h2: 'Gráficos reales de Ping, Jitter y Bufferbloat',
-      pl_desc: 'Medido en Windows 11 + Realtek 2.5GbE + router stock del ISP (sin SQM) antes y después de WinJitterLab. Cada gráfico refleja pings empíricos reales.',
-      p1_h3: 'Latencia y Jitter: Antes vs. Después (Menor es Mejor)',
-      p1_sub: 'Windows 11 + 2.5GbE stock vs. perfil de red óptimo de WinJitterLab',
-      leg_before: 'Antes (Valores de Fábrica)', leg_after: 'Después de WinJitterLab',
-      b_dl: 'Bufferbloat de Descarga (Carga 1 Gbps)', b_uj: 'Jitter en Reposo (Waveform)',
-      b_lan: 'Jitter Local al Router LAN (200 pings)', b_ul: 'Mediana Cola de Subida (4 flujos)', b_max: 'Pico Máximo de Latencia en Subida',
-      p2_h3: 'Curva Empírica en U del Buffer TX', p2_sub: 'Ping P95 al router bajo subida en 4 flujos (LSOv2 Desactivado)',
-      p2_note: 'Por debajo de <code>512</code>, desactivar <code>LSOv2</code> satura la cola software NDIS de Windows; por encima de <code>512</code>, el anillo hardware se alarga. <code>512 / 512</code> da el mínimo.',
-      p3_h3: 'Distribución de Latencia en 3 Fases (Mín / IQR / Mediana / P95)',
-      p3_sub: 'Ejemplo tras optimizar en prueba de 3 fases contra Valve CS2 Ámsterdam (escala: 0–25 ms)',
-      ft_eyebrow: 'ARQUITECTURA ESTRICTAMENTE DE RED',
-      ft_h2: 'Todo lo que necesita tu red. Cero cambios ajenos en Windows.',
-      ft_desc: 'WinJitterLab nunca toca planes de energía de CPU, interfaz de Windows, servicios ni seguridad anti-cheat — solo ajustes verificables de Ethernet, NDIS, TCP/UDP, DNS y bufferbloat, editables en <strong>Personalizar (7/7)</strong>.',
-      f1_tag: '01 · Telemetría 60 FPS e ICMP Limpio 5Hz', f1_h3: 'Visuales fluidos a 60Hz sin activar límites ICMP',
-      f1_ul: '<li><strong>Monitor 60Hz en Vivo</strong> dibuja un osciloscopio interpolado de 360 fotogramas; <strong>Prueba Completa</strong> traza curvas Catmull-Rom suaves en Reposo &rarr; Descarga &rarr; Subida</li><li>Las sondas ICMP se mantienen en <strong>~5 pings/seg</strong> para evitar descartes por rate-limit en Google DNS, Valve y FACEIT</li><li>Separa <strong>pérdida de paquetes en reposo</strong> de descartes al 100% de saturación</li>',
-      f2_tag: '02 · Mapa Regional Auto-Zoom FACEIT y Valve', f2_h3: '22 servidores verificados en Europa, Norteamérica y Asia',
-      f2_ul: '<li>Hace auto-zoom a tu continente con etiquetas sin solapamiento y botón <code>Mundo / Región</code></li><li>Filtros <code>Todos / FACEIT / Valve</code> — selecciona por defecto tu relé Valve CS2 más cercano (0.0% pérdida por rate-limit)</li><li>Calcula distancia geodésica real (km) y el mínimo físico teórico de la luz en fibra óptica</li>',
-      f3_tag: '03 · NIC Universal y Win11 BBRv2 Seguro', f3_h3: 'Funciona con cualquier tarjeta Ethernet (cualquier marca)',
-      f3_ul: '<li>Detecta automáticamente adaptadores Realtek, Intel I219/I225/I226, Killer, Marvell y Broadcom</li><li>Fija <code>TX/RX = 512</code>, activa Modo PCI MSI y Prioridad IRQ Alta, desactiva Interrupt Moderation, Flow Control, EEE, Green Ethernet, LSOv2, RSC, ARP/NS, WoL y <code>ms_pacer</code> manteniendo Checksums hardware ON</li><li>Activa <code>BBRv2</code> seguro + <code>pacingprofile=always</code> desactivando primero <code>loopbacklargemtu</code> IPv4/IPv6 + <strong>6 pruebas loopback y reversión automática</strong></li>',
-      f4_tag: '04 · Auditoría 9 Puntos y Restauración Exacta', f4_h3: 'Copia completa antes de cambiar nada y vuelta atrás en 1 clic',
-      f4_ul: '<li><strong>Auditoría de Red en Vivo (9 puntos)</strong> independiente del idioma que puntúa tu red (<code>0-100%</code>) antes y después</li><li>Escanea y guarda cada propiedad del adaptador, enlace NDIS, DNS, TCP/UDP y registro de red en <code>original_machine_defaults.json</code></li><li><strong>Restaurar</strong> devuelve cada valor de red a su estado exacto original (nunca toca energía, CPU ni GPU)</li>',
-      im_eyebrow: 'INGENIERÍA TRANSPARENTE · SIN HUMO',
-      im_h2: 'Qué marca realmente la diferencia (y qué depende del PC)',
-      im_desc: 'Desglose transparente para saber exactamente qué esperar — y cuándo sigue siendo necesario un router con OpenWrt CAKE SQM.',
-      th_set: 'Ajuste de Red', th_exp: 'Impacto Esperado', th_why: 'Explicación Técnica y Compromiso',
-      im_tbody: '<tr><td><strong>Bypass Automático <code>1.0 Gbps</code> ISP-BNG</strong></td><td class="tier-hi">Alto (según ISP)</td><td>Solo actúa si la Prueba Completa detecta &gt;12 ms P95 de descarga en NIC 2.5G+ contra un ISP ~1G sobre-aprovisionado. Nunca toca planes reales de 2+ Gbps.</td></tr><tr><td><strong>NIC IntMod, EEE, Flow Control, LSOv2, RSC OFF + <code>TX/RX=512</code></strong></td><td class="tier-md">Pequeño / Medible</td><td>Elimina ~0.2–1.0 ms de jitter por agrupamiento y ahorro del adaptador. Ligero aumento de interrupciones CPU a 1 Gbps; Checksums hardware siguen ON.</td></tr><tr><td><strong>Win11 <code>BBRv2</code> Seguro + Pacing Kernel (<code>always</code>)</strong></td><td class="tier-md">Moderado (bajo carga)</td><td>CS2 usa UDP — BBRv2 doma el <em>tráfico TCP de fondo</em> (descargas Steam, navegador, nube) para que no sature la cola de CS2. 6 pruebas loopback + reversión automática.</td></tr><tr><td><strong><code>UDP URO/USO</code>, <code>ms_pacer</code> y Update P2P OFF</strong></td><td class="tier-md">Bajo / Consistencia</td><td>Evita agrupamiento UDP del SO, quita la cola software QoS innecesaria y bloquea subidas P2P de Windows Update en mitad de partida.</td></tr><tr><td><strong><code>TcpAckFrequency</code>, <code>TCPNoDelay</code>, <code>AFD=1500</code>, <code>NetworkThrottlingIndex</code></strong></td><td class="tier-lo">Mínimo / Según PC</td><td>Claves puramente de red mantenidas para entusiastas (opcionales en Personalizar). CS2 usa UDP (&lt;1024 B), por lo que estas claves solas no bajarán tu ping.</td></tr>',
-      eco_eyebrow: 'DOS HERRAMIENTAS, UN SOLO ECOSISTEMA CS2',
-      eco_h2: 'Cómo se compenetran WinJitterLab y WinCS2Lab',
-      eco_desc: '<strong>WinJitterLab</strong> se encarga de la telemetría 60Hz de ping/jitter, pruebas de bufferbloat en 3 fases, mapa FACEIT/Valve y ajuste estrictamente de red. Combínalo con <strong>WinCS2Lab</strong> para optimizar el resto del PC (Windows 11, Steam WebView, PCIe MSI, Apps Penalizadoras y Auto-OC NVIDIA) sin ningún conflicto.',
-      eco1_tag: 'ESTA HERRAMIENTA · TELEMETRÍA EN VIVO Y SOLO RED',
-      eco1_h3: 'WinJitterLab — Mide, Diagnostica y Afina la Red',
-      eco1_ul: '<li>Mide <strong>Reposo &rarr; Descarga &rarr; Subida</strong> (ping, jitter, dispersión P95 y pérdida) antes y después de optimizar</li><li>Mapea <strong>22 servidores FACEIT y Valve CS2</strong>, detecta firma PON DBA de fibra y bufferbloat BNG de ~1G</li><li>Estrictamente solo red: su botón <code>Restaurar</code> solo revierte la red y nunca toca ajustes de CPU, GPU o Windows</li>',
-      eco2_tag: 'HERRAMIENTA COMPLEMENTARIA · WINDOWS 11 COMPLETO Y AUTO-OC GPU',
-      eco2_h3: 'WinCS2Lab — FPS, 1% Lows, Limpieza y Auto-OC NVIDIA',
-      eco2_ul: '<li>Optimiza energía AMD X3D / Intel Hybrid, modo PCIe MSI, pantalla MPO + HAGS + VRR, Steam WebView, 30 servicios y 54 tareas</li><li>Detecta apps instaladas que roban FPS (<code>Apps Penalizadoras</code>) y aplica Auto-OC NVIDIA a voltaje stock (0% consumo)</li><li><strong>100% paridad de red:</strong> Comparte el mismo perfil de red de WinJitterLab e incluye botón directo para abrir WinJitterLab en 1 clic</li>',
-      eco_cta: 'Abrir WinCS2Lab (PC Completo y Auto-OC NVIDIA) →',
-      eco_flow: '<strong style="color:var(--text);">Flujo Recomendado en 3 Pasos:</strong> &nbsp;<strong style="color:#38BDF8;">1. Mide</strong> tu ping y bloat inicial en WinJitterLab &nbsp;&rarr;&nbsp; <strong style="color:#818CF8;">2. Optimiza</strong> PC + red en WinCS2Lab (o solo red aquí) &nbsp;&rarr;&nbsp; <strong style="color:#34D399;">3. Verifica</strong> el antes/después con gráficos 60Hz y rutas FACEIT/Valve en WinJitterLab.',
-      faq_eyebrow: 'TRANSPARENCIA Y PREGUNTAS FRECUENTES',
-      faq_h2: 'Respuestas claras sobre bufferbloat, fibra y anti-cheat.',
-      q1: '¿Puede WinJitterLab sustituir a un router con OpenWrt CAKE / SQM?',
-      a1: 'Para un <strong>solo PC</strong>, WinJitterLab elimina la latencia por agrupamiento de NIC, bloat TCP de fondo y bufferbloat BNG de fibra ~1G sobre-aprovisionada. Sin embargo, si <strong>varios dispositivos</strong> de tu casa saturan la línea a la vez mientras juegas CS2, solo un router SQM con OpenWrt CAKE / FQ-CoDel garantiza aislamiento global <code>+0 ms / +0 ms</code>.',
-      q2: '¿Por qué CS2 sigue mostrando 1–2 ms de jitter en subida con fibra?',
-      a2: 'La fibra residencial GPON / XGS-PON comparte el canal óptico de subida mediante DBA (Dynamic Bandwidth Allocation), generando una ventana inevitable de ~1–2 ms entre tu ONT y el salto 2 del ISP. WinJitterLab detecta automáticamente esta firma PON DBA.',
-      q3: '¿Es WinJitterLab 100% seguro con FACEIT AC, VAC y Vanguard?',
-      a3: 'Sí. Es un único script PowerShell legible que usa solo comandos nativos de red de Windows, propiedades estándar del driver de red y WPF — cero drivers, cero hooks y cero cambios a VBS, HVCI, Secure Boot, TPM o Defender.',
-      q4: '¿Buscas también optimización completa de Windows 11, detector de apps que restan FPS y Auto-OC NVIDIA?',
-      a4: 'WinJitterLab es estrictamente solo red. Para la suite completa de Windows 11, reducción de bloat, ajuste de Steam WebView, escáner de Software con Penalización y Auto-OC NVIDIA inteligente (con el 100% de los ajustes de red de WinJitterLab), visita nuestro proyecto hermano: <a href="https://winoptimusprime.github.io/WinCS2Lab/" target="_blank" rel="noopener"><strong>WinCS2Lab</strong></a>.',
-      footer_l: 'Licencia MIT · Estrictamente Solo Red · Cero Telemetría',
-      foot_repo: 'Repositorio GitHub', foot_raw: 'Ver Código Fuente', foot_cs2: 'WinCS2Lab (Suite PC Completa)'
+    const I18N = {
+      en: {
+        nav_features: 'Features', nav_impact: 'Real Impact', nav_suite: '3-Tool Suite', nav_faq: 'FAQ',
+        theme_dark: 'Dark', theme_light: 'Light',
+        eyebrow: 'NETWORK-ONLY STANDALONE · ONE-WAY UDP/123 · ZERO OS/GPU EDITS',
+        h1: 'Measure True One-Way UDP Jitter & Fix Bufferbloat — Network Only.',
+        hero_sub: 'Single-file Windows 10/11 telemetry lab & network-only optimizer. Separates real ↑ Upload and ↓ Download UDP/123 jitter, eliminates false-positive ICMP packet loss on Valve Germany & FACEIT, and tunes your Ethernet NIC without touching CPU, GPU, or Windows services.',
+        cmd_label: 'Windows Terminal / PowerShell (Admin for 1-Click Optimize)', copy_btn: 'Copy', copied: 'Copied!',
+        cmd_hint: 'Press <kbd>Win</kbd> + <kbd>X</kbd> &rarr; <strong>Terminal</strong>, paste &amp; press <kbd>Enter</kbd>.',
+        inspect_src: 'Inspect source code &rarr;',
+        m1: 'RFC 5905 ↑ UL / ↓ DL Split', m2: 'Valve DE & FACEIT CoPP-Safe', m3: 'Zero OS, CPU or GPU Edits', m4: 'Exact Machine Defaults Saved',
+        shot_cap: 'Real lossless capture of WinJitterLab v4.7.1 — minimalist top-menu UI adapting automatically to Dark Mode and Light Mode.',
+        feat_eye: "WHAT'S INSIDE v4.7.1", feat_h2: 'Scientific UDP telemetry + strictly network-only tuning.',
+        feat_desc: 'Built for players who want transparent jitter measurement and clean Ethernet tuning without letting a script touch their Windows power plan, services, or GPU.',
+        f1_t: 'Separate ↑ Upload & ↓ Download Jitter', f1_p: 'Compiled C# RFC 5905 UDP/123 probe (Cloudflare 162.159.200.1 + Google failover, CS2-range source port) separates hardware T2−T1 upload jitter from T4−T3 download jitter — matching CS2 telemetry.',
+        f2_t: 'Valve Germany & FACEIT Safe', f2_p: 'Measures real packet loss strictly over One-Way UDP/123, tracking game-relay ICMP CoPP rate-limits separately so Frankfurt/FACEIT routers never trigger fake 2–10% loss warnings.',
+        f3_t: 'Auto-Zoom FACEIT & Valve Map', f3_p: 'Live 60 FPS Catmull-Rom oscilloscope, 3-phase Unloaded / Download / Upload bufferbloat benchmark, Min/Med/P95 whiskers, and 22 live FACEIT & Valve CS2 relays with fiber speed-of-light floor.',
+        f4_t: 'TX/RX=512 & Zero Coalescing', f4_p: 'Auto-detects Realtek, Intel, Killer, Marvell & Broadcom wired NICs. Disables Interrupt Moderation, EEE, Flow Control, LSOv2, RSC, ms_pacer & UDP URO/USO while keeping HW Checksums ON.',
+        f5_t: 'Loopback-Verified Kernel Pacing', f5_p: 'Disables IPv4/IPv6 loopbacklargemtu first (preventing Win11 Steam/Discord crashes), runs 6 live loopback stress tests, and auto-rolls back to CUBIC if any single check fails.',
+        f6_t: 'Minimalist Top-Menu & 1-Click Restore', f6_p: 'Every tab, test control, and Optimize/Customize/Restore action sits cleanly on top with zero bottom repetition. Saves original_machine_defaults.json before changing a single key.',
+        imp_eye: 'TRANSPARENT EXPECTATIONS', imp_h2: 'Real network gains vs. ISP & fiber physics.',
+        imp_desc: 'WinJitterLab is transparent about what Windows can fix and what requires an OpenWrt CAKE SQM router or belongs to residential GPON/XGS-PON upstream polling.',
+        th_area: 'Setting / Factor', th_imp: 'Expected Impact', th_notes: 'Technical Notes',
+        imp_1: 'Triggers only when a 2.5GbE+ NIC hits an over-provisioned ~1 Gbps ISP BNG queue (>12 ms P95 download bloat). Leaves true 2+ Gbps lines untouched.',
+        imp_2: 'Removes ~0.2–1.0 ms of local NIC packet coalescing and power-state wake jitter. Empirically verified U-curve sweet spot at 512/512 rings.',
+        imp_3: 'CS2 uses UDP; BBRv2 keeps background TCP traffic (downloads, streams, cloud sync) from stuffing your ISP/router queue and spiking CS2 ping.',
+        imp_4: 'Stops OS UDP coalescing, removes unused QoS FIFO overhead, and prevents Windows Update P2P uploads mid-match.',
+        imp_5: 'Shared optical upstream TDMA naturally adds ~0.4–1.5 ms ↑ upload jitter while ↓ download stays ~0.02 ms. WinJitterLab exposes this directly so you never chase ghosts.',
+        suite_eye: 'WHY 3 REPOSITORIES?', suite_h2: 'Pick the exact scope you want — all synced & up to date.',
+        suite_desc: "Every tool shares the same clean design, adaptive Light/Dark theme, and One-Way UDP/123 engineering — split cleanly by scope so you never touch settings you don't want modified.",
+        badge_wh: 'ALL-IN-ONE FLAGSHIP', badge_wj: 'NETWORK-ONLY · ACTIVE', badge_wc: 'CS2 LEGACY · MAINTAINED',
+        desc_wh: 'Complete Windows 10/11 gaming suite for CS2, Valorant, Apex, Fortnite & all FPS: full OS tuning + built-in One-Way UDP/123 Lab + BIOS/RAM Inspector + Native NVIDIA/AMD GPU Auto-OC.',
+        desc_wj: 'Standalone network-only optimizer & 60Hz One-Way UDP/123 Upload/Download telemetry lab with regional FACEIT/Valve map. Strictly zero OS, CPU, GPU, or service changes.',
+        desc_wc: 'Dedicated Counter-Strike 2 & FACEIT edition (cs2_video.txt preset, Reflex, Steam No-Core-0, CS2 NVIDIA DRS & Auto-OC). Kept up to date as a focused legacy option for CS2-only players.',
+        you_are_here: 'You are here (v4.7.1)',
+        badge_debloat: 'RECOMMENDED WIN11 DEBLOATER',
+        desc_debloat: 'Because WinJitterLab is strictly network-only, pair it with Raphire/Win11Debloat for full Windows 11 OS debloating, Copilot/AI removal, and taskbar/Explorer cleanup.',
+        faq_h2: 'Safety, Anti-Cheat & Rollback',
+        q1: 'Does WinJitterLab touch Windows services, CPU, or GPU settings?',
+        a1: 'Never. WinJitterLab is strictly network-only: NIC adapter properties, NDIS bindings, TCP/UDP stack, optional Cloudflare DNS, and Windows Update P2P. If you also want full OS, BIOS/RAM, and GPU tuning, use WindowsHero.',
+        q2: 'Is it safe for FACEIT AC, VAC, and Riot Vanguard?',
+        a2: '100% safe. Single readable PowerShell script using only built-in Windows networking commands and standard UDP/123 sockets — zero drivers, zero WinDivert, zero process injection.',
+        q3: 'How do I restore my exact original network settings?',
+        a3: 'Click Restore in the top bar (or run WinJitterLab.ps1 -Revert). Every original NIC, DNS, TCP/UDP, and binding setting is locked in %USERPROFILE%\\WinJitterLab\\original_machine_defaults.json before any edit.'
+      },
+      es: {
+        nav_features: 'Funciones', nav_impact: 'Impacto Real', nav_suite: 'Suite de 3 Repos', nav_faq: 'FAQ',
+        theme_dark: 'Oscuro', theme_light: 'Claro',
+        eyebrow: 'SOLO RED INDEPENDIENTE · UDP/123 UNIDIRECCIONAL · CERO CAMBIOS OS/GPU',
+        h1: 'Mide el jitter real UDP unidireccional y corrige el bufferbloat — solo red.',
+        hero_sub: 'Laboratorio de telemetría y optimizador estrictamente de red en un solo archivo para Windows 10/11. Separa jitter real ↑ Subida y ↓ Bajada por UDP/123, elimina falsas pérdidas ICMP en Valve Alemania y FACEIT, y ajusta tu Ethernet sin tocar CPU, GPU ni servicios.',
+        cmd_label: 'Terminal de Windows / PowerShell (Admin para Optimizar)', copy_btn: 'Copiar', copied: '¡Copiado!',
+        cmd_hint: 'Pulsa <kbd>Win</kbd> + <kbd>X</kbd> &rarr; <strong>Terminal</strong>, pega y pulsa <kbd>Enter</kbd>.',
+        inspect_src: 'Ver código fuente &rarr;',
+        m1: 'RFC 5905 ↑ Subida / ↓ Bajada', m2: 'Sin falsos positivos Valve DE/FACEIT', m3: 'Cero cambios OS, CPU o GPU', m4: 'Valores originales guardados',
+        shot_cap: 'Captura real sin pérdida de WinJitterLab v4.7.1 — interfaz minimalista con menús arriba adaptable a modo Oscuro y Claro.',
+        feat_eye: 'QUÉ INCLUYE v4.7.1', feat_h2: 'Telemetría UDP científica + ajuste estrictamente de red.',
+        feat_desc: 'Creado para quienes quieren medir su jitter con transparencia y ajustar su Ethernet sin tocar planes de energía, servicios ni GPU.',
+        f1_t: 'Jitter ↑ Subida y ↓ Bajada separado', f1_p: 'Sonda C# RFC 5905 UDP/123 (Cloudflare 162.159.200.1 + respaldo Google) que separa el jitter de subida T2−T1 del de bajada T4−T3 — igual que la telemetría de CS2.',
+        f2_t: 'Sin falsos positivos en Valve DE y FACEIT', f2_p: 'Mide la pérdida real únicamente por UDP/123, aislando el rate-limit ICMP (CoPP) de servidores Frankfurt/FACEIT para evitar falsas alertas.',
+        f3_t: 'Mapa Regional FACEIT y Valve', f3_p: 'Osciloscopio a 60 FPS, test de 3 fases (Reposo / Descarga / Subida), bigotes Min/Med/P95 y 22 relays reales FACEIT y Valve CS2 con suelo físico de fibra.',
+        f4_t: 'TX/RX=512 sin coalescing', f4_p: 'Detecta tarjetas Realtek, Intel, Killer, Marvell y Broadcom. Desactiva Interrupt Moderation, EEE, Flow Control, LSOv2, RSC, ms_pacer y UDP URO/USO.',
+        f5_t: 'BBRv2 verificado en loopback', f5_p: 'Desactiva loopbacklargemtu IPv4/IPv6 primero (evita fallos de Steam/Discord en Win11), ejecuta 6 pruebas en vivo y vuelve a CUBIC si algo falla.',
+        f6_t: 'Menú superior minimalista y Restore', f6_p: 'Todas las pestañas, controles y botones de optimización viven arriba sin repetición inferior. Guarda original_machine_defaults.json antes de cambiar nada.',
+        imp_eye: 'EXPECTATIVAS REALISTAS', imp_h2: 'Mejoras reales de red frente a la física de la fibra.',
+        imp_desc: 'WinJitterLab es transparente sobre lo que Windows puede mejorar y lo que depende de un router SQM (OpenWrt CAKE) o del polling GPON/XGS-PON de tu operadora.',
+        th_area: 'Ajuste / Factor', th_imp: 'Impacto Esperado', th_notes: 'Notas Técnicas',
+        imp_1: 'Solo actúa si una NIC 2.5GbE+ satura una cola ISP de ~1 Gbps (>12 ms P95). Nunca toca líneas reales de 2+ Gbps.',
+        imp_2: 'Elimina ~0.2–1.0 ms de jitter por coalescing y ahorro energético de la NIC. Punto óptimo verificado en 512/512.',
+        imp_3: 'CS2 usa UDP; BBRv2 evita que el tráfico TCP en segundo plano llene la cola del router y dispare el ping.',
+        imp_4: 'Evita coalescing UDP en Windows, elimina colas QoS sin uso y bloquea subidas P2P de Windows Update.',
+        imp_5: 'La subida óptica compartida TDMA añade ~0.4–1.5 ms de jitter ↑ mientras la bajada ↓ ronda 0.02 ms. WinJitterLab lo demuestra directamente.',
+        suite_eye: '¿POR QUÉ HAY 3 REPOSITORIOS?', suite_h2: 'Elige el alcance exacto que necesitas — todo sincronizado.',
+        suite_desc: 'Las tres herramientas comparten el mismo diseño limpio, tema Claro/Oscuro adaptable y motor UDP/123 — separadas por alcance para no tocar nada innecesario.',
+        badge_wh: 'TODO EN UNO PRINCIPAL', badge_wj: 'SOLO RED · ACTIVO', badge_wc: 'CS2 LEGACY · MANTENIDO',
+        desc_wh: 'Suite completa de Windows 10/11 para CS2, Valorant, Apex, Fortnite y todos los FPS: sistema + Laboratorio UDP/123 + BIOS/RAM + Auto-OC NVIDIA/AMD.',
+        desc_wj: 'Optimizador estrictamente de red + laboratorio 60Hz UDP/123 de subida/bajada con mapa FACEIT/Valve. Cero cambios al sistema operativo, CPU, GPU o servicios.',
+        desc_wc: 'Edición dedicada a Counter-Strike 2 y FACEIT (preset cs2_video.txt, Reflex, Steam sin Core 0, NVIDIA DRS y Auto-OC). Mantenida al día como edición legacy para CS2.',
+        you_are_here: 'Estás aquí (v4.7.1)',
+        badge_debloat: 'DEBLOATER WIN11 RECOMENDADO',
+        desc_debloat: 'Como WinJitterLab es estrictamente solo red, combínalo con Raphire/Win11Debloat si buscas limpieza completa de Windows 11, eliminación de Copilot/IA y ajustes del Explorador.',
+        faq_h2: 'Seguridad, Anti-Cheat y Restauración',
+        q1: '¿WinJitterLab modifica servicios de Windows, CPU o GPU?',
+        a1: 'Nunca. Es estrictamente de red: propiedades de NIC, enlaces NDIS, pila TCP/UDP, DNS Cloudflare opcional y P2P de Windows Update. Si quieres optimizar todo el PC usa WindowsHero.',
+        q2: '¿Es seguro con FACEIT AC, VAC y Riot Vanguard?',
+        a2: '100% seguro. Script PowerShell legible con comandos nativos de red y sockets UDP/123 estándar — cero drivers, cero WinDivert, cero inyección.',
+        q3: '¿Cómo restauro mis ajustes de red originales?',
+        a3: 'Pulsa Restore en la barra superior (o ejecuta WinJitterLab.ps1 -Revert). Cada ajuste original se guarda en %USERPROFILE%\\WinJitterLab\\original_machine_defaults.json.'
+      }
     };
 
-    function detectDefaultLang() {
-      const qs = new URLSearchParams(window.location.search).get('lang');
-      if (qs === 'es' || qs === 'en') return qs;
-      try {
-        const saved = localStorage.getItem('winjitterlab_lang');
-        if (saved === 'es' || saved === 'en') return saved;
-      } catch (e) {}
-      const langs = (navigator.languages && navigator.languages.length) ? navigator.languages : [navigator.language || navigator.userLanguage || 'en'];
-      return String(langs[0] || 'en').toLowerCase().startsWith('es') ? 'es' : 'en';
+    let currentLang = 'en';
+    function syncThemeUI() {
+      const t = document.documentElement.dataset.theme || 'dark';
+      document.getElementById('btnThemeDark').classList.toggle('active', t === 'dark');
+      document.getElementById('btnThemeLight').classList.toggle('active', t === 'light');
+      const meta = document.getElementById('metaThemeColor');
+      if (meta) meta.setAttribute('content', t === 'light' ? '#F8FAFC' : '#09090B');
     }
-
-    function setLang(lang, persist) {
-      currentLang = (lang === 'es') ? 'es' : 'en';
-      document.documentElement.lang = currentLang;
-      if (persist) { try { localStorage.setItem('winjitterlab_lang', currentLang); } catch (e) {} }
-      document.getElementById('langEn').classList.toggle('active', currentLang === 'en');
-      document.getElementById('langEs').classList.toggle('active', currentLang === 'es');
-      document.title = (currentLang === 'es')
-        ? 'WinJitterLab — Telemetría de Bufferbloat CS2 y FACEIT, Gráficos de Ping y Optimizador de Red'
-        : enTitle;
-      document.querySelectorAll('[data-i18n]').forEach(el => {
-        const k = el.dataset.i18n;
-        el.textContent = (currentLang === 'es' && esDict[k]) ? esDict[k] : enDefaults[k];
-      });
-      document.querySelectorAll('[data-i18n-html]').forEach(el => {
-        const k = el.dataset.i18nHtml;
-        el.innerHTML = (currentLang === 'es' && esDict[k]) ? esDict[k] : enDefaults[k];
-      });
-      const compLink = document.getElementById('ecoCompanionLink');
-      if (compLink) compLink.href = 'https://winoptimusprime.github.io/WinCS2Lab/?lang=' + currentLang;
+    function setTheme(t) {
+      document.documentElement.dataset.theme = t;
+      try { localStorage.setItem('wop-theme', t); } catch (e) {}
+      syncThemeUI();
     }
-    setLang(detectDefaultLang(), false);
-
-    // Live 60 FPS animated Ping & Jitter Waveform demo inside the product preview
-    (function () {
-      const cv = document.getElementById('liveWaveCanvas');
-      if (!cv) return;
-      const ctx = cv.getContext('2d');
-      const N = 160;
-      const pings = [], jits = [];
-      for (let i = 0; i < N; i++) {
-        const base = 5.2 + Math.sin(i * 0.14) * 0.35 + (Math.random() - 0.5) * 0.45;
-        pings.push(base);
-        jits.push(0.45 + Math.abs(Math.sin(i * 0.19)) * 0.35);
-      }
-      let tick = 0, curP = 5.3, tgtP = 5.3, curJ = 0.5, tgtJ = 0.5;
-
-      function resize() {
-        const dpr = Math.min(2, window.devicePixelRatio || 1);
-        cv.width = Math.max(200, Math.floor(cv.clientWidth * dpr));
-        cv.height = Math.max(100, Math.floor(cv.clientHeight * dpr));
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      }
-      resize();
-      window.addEventListener('resize', resize);
-
-      function frame() {
-        tick++;
-        if (tick % 12 === 0) {
-          const spike = (tick % 144 === 0) ? 2.4 : 0;
-          tgtP = 5.15 + Math.sin(tick * 0.03) * 0.35 + (Math.random() - 0.5) * 0.65 + spike;
-          tgtJ = Math.min(3.5, Math.abs(tgtP - curP) * 0.9 + 0.25);
+    if (window.matchMedia) {
+      window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', (e) => {
+        let saved = null;
+        try { saved = localStorage.getItem('wop-theme'); } catch (err) {}
+        if (!saved) {
+          document.documentElement.dataset.theme = e.matches ? 'light' : 'dark';
+          syncThemeUI();
         }
-        curP += (tgtP - curP) * 0.22;
-        curJ += (tgtJ - curJ) * 0.22;
-        pings.push(curP); pings.shift();
-        jits.push(curJ);  jits.shift();
-
-        if (tick % 6 === 0) {
-          document.getElementById('demoPing').textContent = curP.toFixed(1) + ' ms';
-          document.getElementById('demoJit').textContent  = 'Jitter: ' + curJ.toFixed(2) + ' ms | RFC: ' + (curJ * 0.86).toFixed(2) + ' ms';
-        }
-
-        const w = cv.clientWidth, h = cv.clientHeight;
-        const padL = 36, padR = 12, padT = 10, padB = 14;
-        const pw = w - padL - padR, ph = h - padT - padB, baseY = padT + ph, yMax = 12;
-
-        ctx.clearRect(0, 0, w, h);
-        // Dashed Grid
-        ctx.strokeStyle = '#222228'; ctx.lineWidth = 1; ctx.setLineDash([3, 4]);
-        ctx.fillStyle = '#71717A'; ctx.font = '10px Consolas, monospace';
-        for (let g = 0; g <= 4; g++) {
-          const y = baseY - (g / 4) * ph;
-          ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w - padR, y); ctx.stroke();
-          ctx.fillText(Math.round((yMax * g) / 4) + 'ms', 4, y + 3);
-        }
-        ctx.setLineDash([]);
-
-        function drawSeries(arr, stroke, fillTop, lw) {
-          const step = pw / (arr.length - 1);
-          const grad = ctx.createLinearGradient(0, padT, 0, baseY);
-          grad.addColorStop(0, fillTop);
-          grad.addColorStop(1, 'rgba(0,0,0,0)');
-          ctx.beginPath();
-          ctx.moveTo(padL, baseY);
-          for (let i = 0; i < arr.length; i++) {
-            const x = padL + i * step;
-            const y = baseY - (Math.min(yMax, Math.max(0, arr[i])) / yMax) * ph;
-            ctx.lineTo(x, y);
-          }
-          ctx.lineTo(padL + pw, baseY);
-          ctx.closePath();
-          ctx.fillStyle = grad;
-          ctx.fill();
-
-          ctx.beginPath();
-          for (let i = 0; i < arr.length; i++) {
-            const x = padL + i * step;
-            const y = baseY - (Math.min(yMax, Math.max(0, arr[i])) / yMax) * ph;
-            if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-          }
-          ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.stroke();
-
-          const ly = baseY - (Math.min(yMax, Math.max(0, arr[arr.length - 1])) / yMax) * ph;
-          ctx.beginPath(); ctx.arc(padL + pw, ly, lw + 1.5, 0, Math.PI * 2);
-          ctx.fillStyle = stroke; ctx.fill();
-        }
-
-        drawSeries(pings, '#38BDF8', 'rgba(56,189,248,0.25)', 2.1);
-        drawSeries(jits,  '#FB923C', 'rgba(251,146,60,0.18)', 1.6);
-        requestAnimationFrame(frame);
-      }
-      requestAnimationFrame(frame);
-    })();
-
+      });
+    }
+    function setLang(lang) {
+      currentLang = lang;
+      document.documentElement.lang = lang;
+      document.getElementById('btnEn').classList.toggle('active', lang === 'en');
+      document.getElementById('btnEs').classList.toggle('active', lang === 'es');
+      const dict = I18N[lang] || I18N.en;
+      document.querySelectorAll('[data-i18n]').forEach((el) => {
+        const key = el.getAttribute('data-i18n');
+        if (dict[key] !== undefined) el.innerHTML = dict[key];
+      });
+    }
+    function copyCmd() {
+      const text = document.getElementById('cmdText').textContent;
+      navigator.clipboard.writeText(text).then(() => {
+        const btn = document.getElementById('copyBtn');
+        btn.classList.add('copied');
+        btn.textContent = I18N[currentLang].copied;
+        setTimeout(() => {
+          btn.classList.remove('copied');
+          btn.textContent = I18N[currentLang].copy_btn;
+        }, 1600);
+      });
+    }
+    syncThemeUI();
     fetch('https://api.github.com/repos/WinOptimusPrime/WinJitterLab')
-      .then(r => r.ok ? r.json() : null)
-      .then(d => { if (d && typeof d.stargazers_count === 'number') document.getElementById('ghStars').textContent = '★ ' + d.stargazers_count; })
+      .then((r) => r.ok ? r.json() : null)
+      .then((d) => { if (d && typeof d.stargazers_count === 'number') document.getElementById('starCount').textContent = d.stargazers_count; })
       .catch(() => {});
   </script>
 </body>
