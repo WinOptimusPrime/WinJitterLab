@@ -4,7 +4,7 @@
 
 **Fix CS2 Jitter, Packet Loss &amp; Bufferbloat Without an SQM Router — 60Hz Live Telemetry Dashboard, Regional FACEIT/Valve Map &amp; Live Network Auditor**
 
-[![Version](https://img.shields.io/badge/version-v4.3-6366F1?style=flat-square)](https://github.com/WinOptimusPrime/WinJitterLab)
+[![Version](https://img.shields.io/badge/version-v4.7.1-6366F1?style=flat-square)](https://github.com/WinOptimusPrime/WinJitterLab)
 [![Platform](https://img.shields.io/badge/Windows_10%2F11-PowerShell_5.1%2B-18181B?style=flat-square&logo=windows11&logoColor=white)](https://github.com/WinOptimusPrime/WinJitterLab)
 [![Anti-Cheat](https://img.shields.io/badge/FACEIT_%7C_VAC_%7C_Vanguard-100%25_Safe-10B981?style=flat-square)](#safety--transparency)
 [![License](https://img.shields.io/badge/License-MIT-27272A?style=flat-square)](LICENSE)
